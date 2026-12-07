@@ -488,6 +488,11 @@ public class MediaSessionWatcher {
             logFilter(seq, ch, safePkg, "src" + sm.mSourceId);
             return;
         }
+        if (sm.isCallActive()) {
+            // Not remembered as dispatched: re-evaluated after the call (recheck / next metadata).
+            logFilter(seq, ch, safePkg, "bt-call-active");
+            return;
+        }
         if (isNonMediaSource(sm.mSourceId) && CanMonitorLogger.noHijackEnabled()) {
             logFilter(seq, ch, safePkg, "nohijack-src" + sm.mSourceId);
             return;

@@ -358,7 +358,7 @@ public class CanSourceManager implements ISourceManager {
                 // NWD radio, NavRadio+, steering wheel...), or a tuner app (NavRadio+) is the playing media session.
                 // An identical periodic re-broadcast does NOT steal the source from USB/Spotify (C0 01 01 <-> C0 08 13
                 // ping-pong). Third-party tuner apps have no NWD app id, so this is how they reach the i-MID.
-                if (CanSourceManager.this.mSourceId != 4) {
+                if (CanSourceManager.this.mSourceId != 4 && !CanSourceManager.this.isCallActive()) {
                     boolean tunerPlaying = SystemClock.uptimeMillis() - CanSourceManager.this.mTunerAppTs < TUNER_APP_WINDOW_MS;
                     String why = CanSourceManager.this.mSourceId == -1 ? "unknown-src" : tuned ? "tuned" : tunerPlaying ? "tuner-app" : null;
                     if (why != null) {
@@ -487,61 +487,69 @@ public class CanSourceManager implements ISourceManager {
     public CanBtStatusManager.IBtStatusListener mBtStatusListener = new CanBtStatusManager.IBtStatusListener() { // from class: com.nwd.can.service.impl.manager.nwd.CanSourceManager.8
         @Override // com.nwd.can.service.impl.manager.nwd.CanBtStatusManager.IBtStatusListener
         public void onBtStatusChange(byte b) {
-            byte b2 = CanSourceManager.this.mBtInfo.getmBtState();
-            CanSourceManager.this.mBtInfo.setmBtState(b);
-            if (CanSourceManager.this.mSourceChangeListener != null) {
-                if (CanSourceManager.this.isCurrentSource(-125)) {
-                    if (CanSourceManager.this.mBtInfo.getmBtState() == 0 || CanSourceManager.this.mBtInfo.getmBtState() == 1) {
-                        CanSourceManager.this.mBtInfo.setmNumber("  ");
-                        CanSourceManager.this.mBtInfo.setmBtCallName("  ");
-                    }
-                    Iterator it = CanSourceManager.this.mSourceChangeListener.iterator();
-                    while (it.hasNext()) {
-                        ((ISourceManager.ICanSourceChangeListener) it.next()).onCanSourceChange(-125, CanSourceManager.this.mBtInfo);
-                    }
+            // Called straight from CanBtStatusManager's receiver (no try/catch there): an exception here would crash
+            // the process. Iterate copies and isolate every listener call. Same decisions as stock.
+            try {
+                byte b2 = CanSourceManager.this.mBtInfo.getmBtState();
+                CanSourceManager.this.mBtInfo.setmBtState(b);
+                if (CanSourceManager.this.mSourceChangeListener == null) {
                     return;
                 }
-                if (CanSourceManager.this.mBtInfo.getmBtState() >= 2) {
-                    for (ISourceManager.ICanSourceChangeListener iCanSourceChangeListener : CanSourceManager.this.mSourceChangeListener) {
-                        iCanSourceChangeListener.onCanSourceChange(-125);
-                        iCanSourceChangeListener.onCanSourceChange(-125, CanSourceManager.this.mBtInfo);
-                    }
-                    return;
+                byte now = CanSourceManager.this.mBtInfo.getmBtState();
+                if (b2 != now) {
+                    CanMonitorLogger.log("BT", "status " + b2 + "->" + now + " src=" + CanSourceManager.this.mSourceId);
                 }
-                if (b2 < 2) {
-                    if (b2 <= 1) {
-                        CanSourceManager.this.mBtInfo.setmNumber("  ");
-                        CanSourceManager.this.mBtInfo.setmBtCallName("  ");
-                        Iterator it2 = CanSourceManager.this.mSourceChangeListener.iterator();
-                        while (it2.hasNext()) {
-                            ((ISourceManager.ICanSourceChangeListener) it2.next()).onCanSourceChange(-125, CanSourceManager.this.mBtInfo);
-                        }
-                        return;
-                    }
-                    return;
-                }
-                if (CanSourceManager.this.mBtInfo.getmBtState() == 0 || CanSourceManager.this.mBtInfo.getmBtState() == 1) {
+                if (now == 0 || now == 1) {
                     CanSourceManager.this.mBtInfo.setmNumber("  ");
                     CanSourceManager.this.mBtInfo.setmBtCallName("  ");
-                    Iterator it3 = CanSourceManager.this.mSourceChangeListener.iterator();
-                    while (it3.hasNext()) {
-                        ((ISourceManager.ICanSourceChangeListener) it3.next()).onCanSourceChange(-125, CanSourceManager.this.mBtInfo);
-                    }
                 }
-                Iterator it4 = CanSourceManager.this.mSourceChangeListener.iterator();
-                while (it4.hasNext()) {
-                    ((ISourceManager.ICanSourceChangeListener) it4.next()).onCanSourceChange(CanSourceManager.this.mSourceId);
+                if (CanSourceManager.this.isCurrentSource(-125)) {
+                    notifyBt(-125, true);
+                    return;
                 }
+                if (now >= 2) {
+                    // Call ringing/dialing/talking: i-MID phone screen (CanManager sends C0 05 40 once).
+                    notifySrc(-125);
+                    notifyBt(-125, true);
+                    return;
+                }
+                notifyBt(-125, true);
+                if (b2 < 2) {
+                    return; // idle -> idle: nothing to restore
+                }
+                // Call ended (2/3/4 -> 0/1): restore the source that was active before the call.
+                CanMonitorLogger.log("BT", "call ended, restore src=" + CanSourceManager.this.mSourceId);
+                notifySrc(CanSourceManager.this.mSourceId);
                 if (CanSourceManager.this.isCurrentSource(4)) {
-                    Iterator it5 = CanSourceManager.this.mSourceChangeListener.iterator();
-                    while (it5.hasNext()) {
-                        ((ISourceManager.ICanSourceChangeListener) it5.next()).onCanSourceChange(4, CanSourceManager.this.mRadio);
-                    }
+                    notifyBt(4, false);
                 } else if (CanSourceManager.hasMediaInfoSrcToCan(CanSourceManager.this.mSourceId, CanSourceManager.this.mMediaInfo.getTotalNum(), CanSourceManager.this.mMediaInfo.getAppId())) {
-                    Iterator it6 = CanSourceManager.this.mSourceChangeListener.iterator();
-                    while (it6.hasNext()) {
-                        ((ISourceManager.ICanSourceChangeListener) it6.next()).onCanSourceChange(CanSourceManager.this.mSourceId, CanSourceManager.this.mMediaInfo);
+                    for (ISourceManager.ICanSourceChangeListener l : new ArrayList<>(CanSourceManager.this.mSourceChangeListener)) {
+                        try {
+                            l.onCanSourceChange(CanSourceManager.this.mSourceId, CanSourceManager.this.mMediaInfo);
+                        } catch (Throwable ignored) {
+                        }
                     }
+                }
+            } catch (Throwable t) {
+                CanMonitorLogger.log("BT", "ERR onBtStatusChange " + t.getClass().getSimpleName() + ": " + t.getMessage());
+            }
+        }
+
+        private void notifySrc(int src) {
+            for (ISourceManager.ICanSourceChangeListener l : new ArrayList<>(CanSourceManager.this.mSourceChangeListener)) {
+                try {
+                    l.onCanSourceChange(src);
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+
+        /** bt=true: (-125, mBtInfo); bt=false: (4, mRadio). */
+        private void notifyBt(int src, boolean bt) {
+            for (ISourceManager.ICanSourceChangeListener l : new ArrayList<>(CanSourceManager.this.mSourceChangeListener)) {
+                try {
+                    l.onCanSourceChange(src, bt ? CanSourceManager.this.mBtInfo : CanSourceManager.this.mRadio);
+                } catch (Throwable ignored) {
                 }
             }
         }
@@ -591,6 +599,12 @@ public class CanSourceManager implements ISourceManager {
         return instance;
     }
 
+    /** BT call ringing/dialing/talking: automatic source takeovers (media session, radio) must wait for the call end. */
+    public boolean isCallActive() {
+        byte st = this.mBtInfo != null ? this.mBtInfo.getmBtState() : 0;
+        return st >= 2 && st <= 4;
+    }
+
     /** How long a playing tuner-app session keeps the right to pull Radio on the next frequency broadcast. */
     private static final long TUNER_APP_WINDOW_MS = 10000L;
     /** uptimeMillis of the last time a tuner app (NavRadio+, ...) was seen PLAYING. */
@@ -612,7 +626,7 @@ public class CanSourceManager implements ISourceManager {
      */
     public void selectRadioFromTunerApp(String pkg) {
         this.mTunerAppTs = SystemClock.uptimeMillis();
-        if (this.mPowerState == 0 || this.mSourceChangeListener == null || this.mSourceId == 4) {
+        if (this.mPowerState == 0 || this.mSourceChangeListener == null || this.mSourceId == 4 || isCallActive()) {
             return;
         }
         int prev = this.mSourceId;

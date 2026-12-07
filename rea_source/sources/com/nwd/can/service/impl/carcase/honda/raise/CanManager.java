@@ -392,7 +392,6 @@ public class CanManager extends AbsCanManager<ICanManager4UiCallback> implements
     };
     public ISourceManager.ICanSourceChangeListener mSourceChangeListener = new ISourceManager.ICanSourceChangeListener() { // from class: com.nwd.can.service.impl.carcase.honda.raise.CanManager.3
         public String mediaName = "";
-        public int mLastSource = -1;
 
         private void clearId3Messages(boolean isSourceSwitch) {
             if (CanManager.this.mId3State == ID3_SENDING) {
@@ -412,6 +411,37 @@ public class CanManager extends AbsCanManager<ICanManager4UiCallback> implements
             }
         }
 
+        /** CB 2/3/4/5 sequence for the current MediaInfo (USB/video, and BT Music in the opt-in USB-emulation mode). */
+        private void queueId3(MediaInfo mediaInfo, boolean wasOff) {
+            String title = mediaInfo.getMediaName() != null ? mediaInfo.getMediaName() : "";
+            String album = mediaInfo.getMediaAlbum() != null ? mediaInfo.getMediaAlbum() : "";
+            String artist = mediaInfo.getMediaArtist() != null ? mediaInfo.getMediaArtist() : "";
+            String curKey = title + "\n" + album + "\n" + artist;
+            int mseq = CanMonitorLogger.sSeqFresh ? CanMonitorLogger.sCurMediaSeq : 0;
+            if (curKey.equals(this.mediaName) && CanManager.this.mId3State != ID3_ABORTED) {
+                if (CanMonitorLogger.sSeqFresh) {
+                    CanMonitorLogger.log("MEDIA_QUEUE", "seq=" + mseq + " action=dedup-curKey (identical to sequence already queued/sent)");
+                }
+                return;
+            }
+            if (title.isEmpty() && album.isEmpty() && artist.isEmpty()) {
+                return;
+            }
+            this.mediaName = curKey;
+            clearId3Messages(false);
+            CanManager.this.mId3Seq = mseq;
+            CanMonitorLogger.sQueuedSeq = mseq;
+            CanManager.this.mId3SnapTitle = title;
+            CanManager.this.mId3SnapAlbum = album;
+            CanManager.this.mId3SnapArtist = artist;
+            CanManager.this.mId3SnapValid = true;
+            CanMonitorLogger.log("MEDIA_QUEUE", "seq=" + mseq + " action=queue gen=" + (CanManager.this.mId3Gen) + " t=" + CanMonitorLogger.tag(title) + " a=" + CanMonitorLogger.tag(artist) + " al=" + CanMonitorLogger.tag(album) + " delayMs=" + (wasOff ? 250L : 100L));
+            CanManager.this.mId3State = ID3_SENDING;
+            CanManager.this.mHandler.sendMessageDelayed(
+                CanManager.this.mHandler.obtainMessage(1, CanManager.this.mId3Gen, 0),
+                wasOff ? 250L : 100L);
+        }
+
         @Override // com.nwd.can.service.abs.manager.ISourceManager.ICanSourceChangeListener
         public void onCanSourceChange(int i) {
             if (i == 32 || i == 0) {
@@ -420,7 +450,14 @@ public class CanManager extends AbsCanManager<ICanManager4UiCallback> implements
             if (CanManager.this.getUart4CanBox() == null || CanManager.this.getCanProtocal() == null) {
                 return;
             }
-            CanMonitorLogger.log("SRC", "onCanSourceChange(" + i + ") prev=" + this.mLastSource);
+            // During a BT call the i-MID must stay on the phone screen (C0 05 40). A media/radio/app event (Spotify
+            // metadata, NWD player time, radio frequency...) switching the source mid-call kicked the i-MID out of the
+            // call and mixed C0/C3/CB frames. The source is restored by CanSourceManager when the call ends.
+            if (i != -125 && i != -1 && i != 255 && CanManager.this.isCallActive()) {
+                CanManager.this.logCallDefer(i);
+                return;
+            }
+            CanMonitorLogger.log("SRC", "onCanSourceChange(" + i + ") prev=" + CanManager.this.mLastSrc);
             if (i != 21 && CanManager.this.mBtNameActive) {
                 CanManager.this.cancelBtNameSession("source=" + i);
             }
@@ -430,18 +467,20 @@ public class CanManager extends AbsCanManager<ICanManager4UiCallback> implements
                     || ver.equals(ICommonParams.CarVersions.HONDA_ACCORD9_16_H);
 
             if (i == -1 || i == 255) {
-                this.mLastSource = i;
+                CanManager.this.mLastSrc = i;
                 this.mediaName = "";
+                CanManager.this.mCallTxKey = null;
+                CanManager.this.mBtTimeTask.stopTask();
                 clearId3Messages(true);
                 CanProtocalUtil.requestSourceSetting(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), (byte) 0, (byte) 0);
                 return;
             }
 
             if (i == -128 || i == -127) {
-                if (this.mLastSource == i) {
+                if (CanManager.this.mLastSrc == i) {
                     return;
                 }
-                this.mLastSource = i;
+                CanManager.this.mLastSrc = i;
                 // The i-MID drops the text on a source change: forget the last ID3 so it is sent again
                 // (stock reset mediaName on every source change; without this USB -> video -> USB kept it blank).
                 this.mediaName = "";
@@ -455,10 +494,10 @@ public class CanManager extends AbsCanManager<ICanManager4UiCallback> implements
             }
 
             if (i == 4) {
-                if (this.mLastSource == 4) {
+                if (CanManager.this.mLastSrc == 4) {
                     return;
                 }
-                this.mLastSource = 4;
+                CanManager.this.mLastSrc = 4;
                 this.mediaName = "";
                 clearId3Messages(true);
                 if (isSpecial) {
@@ -470,8 +509,13 @@ public class CanManager extends AbsCanManager<ICanManager4UiCallback> implements
             }
 
             if (i == -125) {
-                this.mLastSource = -125;
+                if (CanManager.this.mLastSrc == -125) {
+                    // Already on the phone screen: every BT broadcast during a call re-entered here and re-sent C0 05 40.
+                    return;
+                }
+                CanManager.this.mLastSrc = -125;
                 this.mediaName = "";
+                CanManager.this.mCallTxKey = null; // phone screen (re)entered: caller text must be sent again
                 clearId3Messages(true);
                 if (isSpecial) {
                     CanProtocalUtil.requestSourceSetting(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), (byte) 5, (byte) 64);
@@ -482,12 +526,13 @@ public class CanManager extends AbsCanManager<ICanManager4UiCallback> implements
             }
 
             if (i == 21) {
-                if (this.mLastSource == 21) {
+                if (CanManager.this.mLastSrc == 21) {
                     return;
                 }
-                this.mLastSource = 21;
+                CanManager.this.mLastSrc = 21;
                 this.mediaName = "";
                 clearId3Messages(true);
+                // Native i-MID "BT Audio" mode. While in it the RAISE box must receive no C3 and no CB 2/3/4/5.
                 if (isSpecial) {
                     CanProtocalUtil.requestSourceSetting(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), (byte) 11, (byte) 48);
                 } else {
@@ -498,10 +543,10 @@ public class CanManager extends AbsCanManager<ICanManager4UiCallback> implements
             }
 
             if (i == 7 || i == 20 || i == 26) {
-                if (this.mLastSource == i) {
+                if (CanManager.this.mLastSrc == i) {
                     return;
                 }
-                this.mLastSource = i;
+                CanManager.this.mLastSrc = i;
                 this.mediaName = "";
                 clearId3Messages(true);
                 if (isSpecial) {
@@ -513,10 +558,10 @@ public class CanManager extends AbsCanManager<ICanManager4UiCallback> implements
             }
 
             if (i == 1 || i == 18) {
-                if (this.mLastSource == i) {
+                if (CanManager.this.mLastSrc == i) {
                     return;
                 }
-                this.mLastSource = i;
+                CanManager.this.mLastSrc = i;
                 this.mediaName = "";
                 clearId3Messages(true);
                 if (isSpecial) {
@@ -527,7 +572,7 @@ public class CanManager extends AbsCanManager<ICanManager4UiCallback> implements
                 return;
             }
 
-            this.mLastSource = i;
+            CanManager.this.mLastSrc = i;
             this.mediaName = "";
             clearId3Messages(true);
             if (isSpecial) {
@@ -545,46 +590,32 @@ public class CanManager extends AbsCanManager<ICanManager4UiCallback> implements
             if (CanManager.this.getUart4CanBox() == null || CanManager.this.getCanProtocal() == null) {
                 return;
             }
+            if (i != -125 && CanManager.this.isCallActive()) {
+                // BT call on screen: no C0/C3/CB of other sources (see onCanSourceChange(int)).
+                CanManager.this.logCallDefer(i);
+                return;
+            }
             if (i == -128 || i == -127) {
-                boolean wasOff = (this.mLastSource == -1 || this.mLastSource == 255);
-                if (this.mLastSource != i) {
+                boolean wasOff = (CanManager.this.mLastSrc == -1 || CanManager.this.mLastSrc == 255);
+                if (CanManager.this.mLastSrc != i) {
                     onCanSourceChange(i);
                 }
                 if (absMediaInfo instanceof MediaInfo) {
                     MediaInfo mediaInfo = (MediaInfo) absMediaInfo;
                     CanManager.this.mediaInfo = mediaInfo;
                     CanProtocalUtil.requestMediaInfo(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), mediaInfo, CanManager.this.mCarVersionKey);
-                    String title = mediaInfo.getMediaName() != null ? mediaInfo.getMediaName() : "";
-                    String album = mediaInfo.getMediaAlbum() != null ? mediaInfo.getMediaAlbum() : "";
-                    String artist = mediaInfo.getMediaArtist() != null ? mediaInfo.getMediaArtist() : "";
-                    String curKey = title + "\n" + album + "\n" + artist;
-                    int mseq = CanMonitorLogger.sSeqFresh ? CanMonitorLogger.sCurMediaSeq : 0;
-                    if (curKey.equals(this.mediaName) && CanManager.this.mId3State != ID3_ABORTED) {
-                        if (CanMonitorLogger.sSeqFresh) {
-                            CanMonitorLogger.log("MEDIA_QUEUE", "seq=" + mseq + " action=dedup-curKey (identical to sequence already queued/sent)");
-                        }
-                        return;
-                    }
-                    this.mediaName = curKey;
-                    clearId3Messages(false);
-                    CanManager.this.mId3Seq = mseq;
-                    CanMonitorLogger.sQueuedSeq = mseq;
-                    CanManager.this.mId3SnapTitle = title;
-                    CanManager.this.mId3SnapAlbum = album;
-                    CanManager.this.mId3SnapArtist = artist;
-                    CanManager.this.mId3SnapValid = true;
-                    CanMonitorLogger.log("MEDIA_QUEUE", "seq=" + mseq + " action=queue gen=" + (CanManager.this.mId3Gen) + " t=" + CanMonitorLogger.tag(title) + " a=" + CanMonitorLogger.tag(artist) + " al=" + CanMonitorLogger.tag(album) + " delayMs=" + (wasOff ? 250L : 100L));
-                    CanManager.this.mId3State = ID3_SENDING;
-                    CanManager.this.mHandler.sendMessageDelayed(
-                        CanManager.this.mHandler.obtainMessage(1, CanManager.this.mId3Gen, 0),
-                        wasOff ? 250L : 100L);
+                    queueId3(mediaInfo, wasOff);
                     return;
                 }
                 return;
             }
+            if (i == 21) {
+                // Native i-MID BT Audio mode (C0 0B 30): AVRCP metadata is NEVER forwarded as C3/CB (RAISE box freezes).
+                return;
+            }
             if (i != -125) {
                 if (i == 4 && (absMediaInfo instanceof RadioInfo)) {
-                    boolean switched = (this.mLastSource != 4);
+                    boolean switched = (CanManager.this.mLastSrc != 4);
                     if (switched) {
                         onCanSourceChange(4);
                     }
@@ -599,7 +630,7 @@ public class CanManager extends AbsCanManager<ICanManager4UiCallback> implements
                         CanManager.this.mHandler.postDelayed(new Runnable() {
                             @Override
                             public void run() {
-                                if (mLastSource == 4) {
+                                if (CanManager.this.mLastSrc == 4) {
                                     CanProtocalUtil.requestRadioSetting(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), radioInfo);
                                 }
                             }
@@ -613,10 +644,14 @@ public class CanManager extends AbsCanManager<ICanManager4UiCallback> implements
                 BtInfo btInfo = (BtInfo) absMediaInfo;
                 CanManager.this.observeBtDeviceName(btInfo);
                 byte b = btInfo.getmBtState();
-                CanMonitorLogger.log("BT", "state=" + b + " lastSrc=" + this.mLastSource + " num=" + btInfo.getmNumber());
+                CanMonitorLogger.log("BT", "state=" + b + " lastSrc=" + CanManager.this.mLastSrc + " num=" + btInfo.getmNumber());
                 if (b == 0 || b == 1 || b == 5) {
                     CanManager.this.mBtTimeTask.stopTask();
-                    if (this.mLastSource == -125) {
+                    CanManager.this.mCallDeferLogged = false;
+                    String idleKey = "idle" + b;
+                    // Only on the phone screen (else C3 04 drops the radio station / hits BTA mode), and once per state.
+                    if (CanManager.this.mLastSrc == -125 && !idleKey.equals(CanManager.this.mCallTxKey)) {
+                        CanManager.this.mCallTxKey = idleKey;
                         try {
                             CanProtocalUtil.requestBtStatusSetting(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), btInfo);
                         } catch (Exception ignored) {
@@ -624,23 +659,38 @@ public class CanManager extends AbsCanManager<ICanManager4UiCallback> implements
                     }
                     return;
                 }
-                onCanSourceChange(-125);
-                try {
-                    CanProtocalUtil.requestBtStatusSetting(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), btInfo);
-                } catch (Exception ignored) {
+                // Call ringing (2) / dialing (3) / talking (4): native i-MID phone screen (C0 05 40, sent once).
+                if (CanManager.this.mLastSrc != -125) {
+                    onCanSourceChange(-125);
                 }
-                String num = btInfo.getmBtCallName();
-                if (num == null || num.trim().isEmpty()) {
-                    num = btInfo.getmNumber();
+                String num = sanitizeAscii(btInfo.getmBtCallName(), 31);
+                if (num == null) {
+                    num = sanitizeAscii(btInfo.getmNumber(), 31);
                 }
-                if (num != null && !num.trim().isEmpty()) {
+                // Every BT broadcast (status, number, phone info) re-entered here: send C3 + CB 1 only when the call
+                // state or the caller text actually changed.
+                String key = b + "|" + num;
+                if (!key.equals(CanManager.this.mCallTxKey)) {
+                    CanManager.this.mCallTxKey = key;
                     try {
-                        CanProtocalUtil.requestID3Setting(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), 1, num, CanManager.this.mCarVersionKey);
+                        CanProtocalUtil.requestBtStatusSetting(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), btInfo);
                     } catch (Exception ignored) {
+                    }
+                    if (num != null) {
+                        try {
+                            CanProtocalUtil.requestID3Setting(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), 1, num, CanManager.this.mCarVersionKey);
+                        } catch (Exception ignored) {
+                        }
                     }
                 }
                 if (b == 4) {
-                    CanManager.this.mBtTimeTask.startTask();
+                    // TimeTask.startTask() is not idempotent: each call started another 1 s chain (N chains => N CB 07
+                    // frames per second and a clock running N times too fast). Start only if not already running.
+                    if (!CanManager.this.mBtTimeTask.mHandler.hasMessages(TimeTask.MSG_TIME_COUNT)) {
+                        CanManager.this.mBtTimeTask.startTask();
+                    }
+                } else {
+                    CanManager.this.mBtTimeTask.stopTask();
                 }
             }
         }
@@ -673,9 +723,17 @@ public class CanManager extends AbsCanManager<ICanManager4UiCallback> implements
                 try {
                     CanSourceManager sm = CanSourceManager.getInstance(CanManager.this.mContext);
                     if (sm != null && sm.mPowerState == 1) {
-                        int src = sm.mSourceId;
-                        if (src != -1 && src != 0 && src != 32) {
-                            CanManager.this.mSourceChangeListener.onCanSourceChange(src);
+                        // The box (re)connected and knows nothing: forget what was sent so the re-sync is not dedup'ed.
+                        CanManager.this.mLastSrc = -1;
+                        CanManager.this.mCallTxKey = null;
+                        if (CanManager.this.isCallActive()) {
+                            CanManager.this.mSourceChangeListener.onCanSourceChange(-125);
+                            CanManager.this.mSourceChangeListener.onCanSourceChange(-125, sm.mBtInfo);
+                        } else {
+                            int src = sm.mSourceId;
+                            if (src != -1 && src != 0 && src != 32) {
+                                CanManager.this.mSourceChangeListener.onCanSourceChange(src);
+                            }
                         }
                     }
                 } catch (Exception ignored) {
@@ -771,6 +829,16 @@ public class CanManager extends AbsCanManager<ICanManager4UiCallback> implements
     public TimeTask mBtTimeTask = new TimeTask(new TimeTask.OnTimeChangeListener() { // from class: com.nwd.can.service.impl.carcase.honda.raise.CanManager.16
         @Override // com.nwd.can.service.util.task.TimeTask.OnTimeChangeListener
         public void onTimeChange(int i, int i2, int i3, String[] strArr, String str) {
+            // CB 07 (call duration) only while the i-MID is on the phone screen. A leftover chain in BT Audio mode
+            // (C0 0B 30) would send CB frames there, which freezes the RAISE box.
+            CanSourceManager sm = CanSourceManager.getInstance(CanManager.this.mContext);
+            boolean onPhone = sm != null && sm.mPowerState != 0 && CanManager.this.isCallActive()
+                    && CanManager.this.mLastSrc == -125;
+            if (!onPhone) {
+                CanManager.this.mBtTimeTask.stopTask();
+                CanMonitorLogger.log("TX_BT", "call timer stopped (not on phone screen)");
+                return;
+            }
             CanProtocalUtil.requestBtTimeSetting(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), i, i2, i3);
         }
     });
@@ -807,6 +875,36 @@ public class CanManager extends AbsCanManager<ICanManager4UiCallback> implements
     private boolean mBtNameProxyBusy = false;
     private long mBtNameProxyTs = 0L;
 
+    // =====================================================================================================
+    // BT Call / BT Music on the i-MID (native modes): phone screen C0 05 40, BT Audio C0 0B 30.
+    // =====================================================================================================
+    /** Last source frame family sent to the box (-125 phone, 21 BT Audio, 4 radio, -128/-127 USB/video, 255/-1 off). */
+    int mLastSrc = -1;
+    /** Last "state|caller" sent on the phone screen (dedups C3 + CB 1 across the many BT broadcasts of one call). */
+    String mCallTxKey = null;
+    boolean mCallDeferLogged = false;
+
+    /** Ringing (2), dialing (3) or talking (4), read live from the single BT state owned by CanSourceManager. */
+    boolean isCallActive() {
+        try {
+            CanSourceManager sm = CanSourceManager.getInstance(this.mContext);
+            if (sm == null || sm.mBtInfo == null) {
+                return false;
+            }
+            byte s = sm.mBtInfo.getmBtState();
+            return s >= 2 && s <= 4;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    void logCallDefer(int src) {
+        if (!this.mCallDeferLogged) {
+            this.mCallDeferLogged = true;
+            CanMonitorLogger.log("SRC", "defer src=" + src + " (BT call on i-MID phone screen; restored when the call ends)");
+        }
+    }
+
     private boolean isBtNameEnabled() {
         try {
             File dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
@@ -825,6 +923,14 @@ public class CanManager extends AbsCanManager<ICanManager4UiCallback> implements
 
     /** ASCII-only (0x20..0x7E), accents removed (NFD), no emoji/control chars, trimmed, max 15 chars. Null if empty. */
     static String sanitizeBtName(String raw) {
+        return sanitizeAscii(raw, BT_NAME_MAX_CHARS);
+    }
+
+    /**
+     * CB type 1 is ASCII: "João" used to go out as "Jo?o". Accents removed (NFD), only 0x20..0x7E kept, spaces
+     * collapsed, trimmed, max chars. Null if nothing printable is left (e.g. the "  " placeholder of an idle BtInfo).
+     */
+    static String sanitizeAscii(String raw, int max) {
         if (raw == null) {
             return null;
         }
@@ -848,8 +954,8 @@ public class CanManager extends AbsCanManager<ICanManager4UiCallback> implements
             }
         }
         String out = sb.toString().trim();
-        if (out.length() > BT_NAME_MAX_CHARS) {
-            out = out.substring(0, BT_NAME_MAX_CHARS).trim();
+        if (out.length() > max) {
+            out = out.substring(0, max).trim();
         }
         return out.isEmpty() ? null : out;
     }
