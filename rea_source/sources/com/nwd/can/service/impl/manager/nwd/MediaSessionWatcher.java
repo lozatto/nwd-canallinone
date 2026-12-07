@@ -311,6 +311,24 @@ public class MediaSessionWatcher {
     }
 
     public synchronized void processMetadata(MediaController controller, MediaMetadata metadata) {
+        // Tuner apps (NavRadio+, NWD radio) play the head unit's FM/AM: their session means Radio (4), never USB (-128).
+        String tunerPkg = controller != null ? controller.getPackageName() : null;
+        if (CanSourceManager.isTunerPackage(tunerPkg)) {
+            try {
+                PlaybackState st = controller.getPlaybackState();
+                CanSourceManager sm = CanSourceManager.getInstance(this.mContext);
+                if (sm != null && st != null && st.getState() == PlaybackState.STATE_PLAYING) {
+                    if (sm.mSourceId == 21 || sm.mSourceId == -125) {
+                        logFilter(0, "session", tunerPkg, "tuner-src" + sm.mSourceId);
+                    } else {
+                        logFilter(0, "session", tunerPkg, "tuner-app->radio");
+                        sm.selectRadioFromTunerApp(tunerPkg);
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+            return;
+        }
         if (metadata == null) {
             return;
         }

@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.os.Parcelable;
+import android.os.SystemClock;
 import android.text.TextUtils;
 import com.android.tools.r8.GeneratedOutlineSupport;
 import com.bt.BTDefine;
@@ -189,6 +190,9 @@ public class CanSourceManager implements ISourceManager {
                     } else if (stringExtra != null && SourceConstant.PACKAGE_DVD.equals(stringExtra)) {
                         CanSourceManager.this.mSourceId = 1;
                         CanSourceManager.this.notifySourceChange(CanSourceManager.this.mSourceId);
+                    } else if (stringExtra != null && stringExtra.startsWith("com.navimods.radio")) {
+                        // Third-party tuner app opened (no NWD app id): treat as Radio.
+                        CanSourceManager.this.selectRadioFromTunerApp(stringExtra);
                     }
                     if (CanSourceManager.this.mIAppPackageListener != null && !TextUtils.isEmpty(stringExtra)) {
                         CanSourceManager.this.mIAppPackageListener.onAppPackageChange(stringExtra);
@@ -238,18 +242,23 @@ public class CanSourceManager implements ISourceManager {
             try {
                 String action = intent.getAction();
                 ALog.print("action = " + action);
-                CanMonitorLogger.log("POWER", "action=" + action);
                 int nextState = -1;
+                boolean forceResync = false;
                 if (KernelConstant.ACTION_MCU_STATE_CHANGE.equals(action)) {
+                    // Stock: this is the ONLY broadcast that turns the CAN side off/on.
                     nextState = intent.getByteExtra(KernelConstant.EXTRA_MCU_STATE, (byte) 1) != 1 ? 0 : 1;
-                } else if (KernelConstant.ACTION_OS_SELLP.equals(action) || KernelConstant.ACTION_MCU_POWER_OFF.equals(action)) {
-                    nextState = 0;
                 } else if (KernelConstant.ACTION_OS_WAKE_UP.equals(action)) {
+                    // Can only switch ON (and re-sync the i-MID); never off.
                     nextState = 1;
+                    forceResync = true;
                 }
+                // ACTION_OS_SLEEP / ACTION_MCU_POWER_OFF are NOT power-off for the CAN side (stock never listened to them).
+                // Treating them as off left mPowerState=0 with no matching "on" broadcast at the next start: i-MID showed
+                // "audio off" (C0 00 00) and USB/radio/Spotify were all dropped until the physical power key was cycled.
+                CanMonitorLogger.log("POWER", "action=" + action + " next=" + nextState + " cur=" + CanSourceManager.this.mPowerState);
                 if (nextState != -1) {
                     int i = nextState;
-                    if (CanSourceManager.this.mPowerState != i) {
+                    if (CanSourceManager.this.mPowerState != i || (forceResync && i == 1)) {
                         CanSourceManager.this.mPowerState = i;
                         if (CanSourceManager.this.mPowerState == 0) {
                             MediaSessionWatcher watcher = MediaSessionWatcher.getInstance(CanSourceManager.this.mContext);
@@ -334,6 +343,10 @@ public class CanSourceManager implements ISourceManager {
                     return;
                 }
                 int intExtra = intent.getIntExtra(RadioConstant.EXTRA_RADIO_PRESTORE_NUM, 0);
+                int prevFreq = CanSourceManager.this.mRadio.getFrequency();
+                int prevBand = CanSourceManager.this.mRadio.getBandType();
+                boolean tuned = prevFreq > 0 && frequency.getFrequency() > 0
+                        && (prevFreq != frequency.getFrequency() || prevBand != frequency.getBandType());
                 CanSourceManager.this.mRadio.setBandType(frequency.getBandType());
                 CanSourceManager.this.mRadio.setFrequency(frequency.getFrequency());
                 CanSourceManager.this.mRadio.setPrefebNumber((byte) intExtra);
@@ -341,13 +354,18 @@ public class CanSourceManager implements ISourceManager {
                 if (CanSourceManager.this.mSourceChangeListener == null || CanSourceManager.this.mPowerState == 0) {
                     return;
                 }
-                // Stock behaviour: a frequency broadcast only selects Radio when the source is still unknown (-1, boot).
-                // "!= 4" made every periodic frequency broadcast steal the source from USB/Spotify (C0 01 01 <-> C0 08 13
-                // ping-pong). Real entries into Radio arrive through ACTION_CHANGE_SOURCE / ACTION_APP_IN_OUT.
-                if (CanSourceManager.this.mSourceId == -1) {
-                    CanSourceManager.this.mSourceId = 4;
-                    CanMonitorLogger.log("RADIO", "switch to Radio(4) freq=" + frequency.getFrequency());
-                    CanSourceManager.this.notifySourceChange(CanSourceManager.this.mSourceId);
+                // Select Radio when: the source is still unknown (-1, stock), the station really changed (someone tuned:
+                // NWD radio, NavRadio+, steering wheel...), or a tuner app (NavRadio+) is the playing media session.
+                // An identical periodic re-broadcast does NOT steal the source from USB/Spotify (C0 01 01 <-> C0 08 13
+                // ping-pong). Third-party tuner apps have no NWD app id, so this is how they reach the i-MID.
+                if (CanSourceManager.this.mSourceId != 4) {
+                    boolean tunerPlaying = SystemClock.uptimeMillis() - CanSourceManager.this.mTunerAppTs < TUNER_APP_WINDOW_MS;
+                    String why = CanSourceManager.this.mSourceId == -1 ? "unknown-src" : tuned ? "tuned" : tunerPlaying ? "tuner-app" : null;
+                    if (why != null) {
+                        CanSourceManager.this.mSourceId = 4;
+                        CanMonitorLogger.log("RADIO", "switch to Radio(4) reason=" + why + " freq=" + frequency.getFrequency() + " prev=" + prevFreq);
+                        CanSourceManager.this.notifySourceChange(CanSourceManager.this.mSourceId);
+                    }
                 }
                 if (CanSourceManager.this.isCurrentSource(4)) {
                     for (ISourceManager.ICanSourceChangeListener listener : new ArrayList<>(CanSourceManager.this.mSourceChangeListener)) {
@@ -571,6 +589,44 @@ public class CanSourceManager implements ISourceManager {
             instance = new CanSourceManager(appCtx != null ? appCtx : context);
         }
         return instance;
+    }
+
+    /** How long a playing tuner-app session keeps the right to pull Radio on the next frequency broadcast. */
+    private static final long TUNER_APP_WINDOW_MS = 10000L;
+    /** uptimeMillis of the last time a tuner app (NavRadio+, ...) was seen PLAYING. */
+    public long mTunerAppTs = -100000L;
+
+    /** Apps that drive the head unit's own FM/AM tuner (not internet radio). Their media session means "Radio". */
+    public static boolean isTunerPackage(String pkg) {
+        if (pkg == null) {
+            return false;
+        }
+        return pkg.startsWith("com.navimods.radio")      // NavRadio+, NavRadio FREE/BASIC
+                || pkg.equals(SourceConstant.PACKAGE_RADIO)
+                || pkg.startsWith("com.nwd.radio");
+    }
+
+    /**
+     * A tuner app session is PLAYING: make Radio (4) the i-MID source instead of letting the session be taken as USB.
+     * Sends C0 01 01 once (CanManager dedups) and the current station if a frequency is already known.
+     */
+    public void selectRadioFromTunerApp(String pkg) {
+        this.mTunerAppTs = SystemClock.uptimeMillis();
+        if (this.mPowerState == 0 || this.mSourceChangeListener == null || this.mSourceId == 4) {
+            return;
+        }
+        int prev = this.mSourceId;
+        this.mSourceId = 4;
+        CanMonitorLogger.log("RADIO", "switch to Radio(4) reason=tuner-session pkg=" + pkg + " prev=" + prev + " freq=" + this.mRadio.getFrequency());
+        notifySourceChange(4);
+        if (this.mRadio.getFrequency() > 0) {
+            for (ISourceManager.ICanSourceChangeListener listener : new ArrayList<>(this.mSourceChangeListener)) {
+                try {
+                    listener.onCanSourceChange(4, this.mRadio);
+                } catch (Exception ignored) {
+                }
+            }
+        }
     }
 
     private void notifySourceChange(int srcId) {
