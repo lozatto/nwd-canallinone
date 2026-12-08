@@ -308,6 +308,33 @@ public class CanMonitorLogger {
         return p;
     }
 
+    // RX dedup keyed by "cmd:sub" (bytes 1 and 3 of 2E cmd len data chk). A single "last frame" key was
+    // defeated by interleaved periodic frames (2E 22 / 2E 23 every ~100 ms, 2E 33 0F/12/17), which made every
+    // frame hit the synchronous FileWriter. Now each frame kind is logged only when its content changes.
+    private static final java.util.HashMap<String, String> sRxLast = new java.util.HashMap<String, String>();
+    private static final java.util.HashMap<String, Integer> sRxRepeat = new java.util.HashMap<String, Integer>();
+
+    public static void rx(byte[] data) {
+        if (data == null) {
+            return;
+        }
+        String key = (data.length > 1 ? (data[1] & 255) : -1) + ":" + (data.length > 3 ? (data[3] & 255) : -1);
+        String h = hex(data);
+        int rep;
+        synchronized (sRxLast) {
+            if (h.equals(sRxLast.get(key))) {
+                Integer r = sRxRepeat.get(key);
+                sRxRepeat.put(key, Integer.valueOf(r == null ? 1 : r.intValue() + 1));
+                return;
+            }
+            Integer r = sRxRepeat.get(key);
+            rep = r == null ? 0 : r.intValue();
+            sRxLast.put(key, h);
+            sRxRepeat.put(key, Integer.valueOf(0));
+        }
+        log("RX", h + (rep > 0 ? " (prev x" + (rep + 1) + ")" : ""));
+    }
+
     public static String hex(byte[] data) {
         if (data == null) {
             return "null";

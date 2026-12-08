@@ -96,8 +96,6 @@ public class CanManager extends AbsCanManager<ICanManager4UiCallback> implements
     private String mId3SnapArtist = null;
     private boolean mId3SnapValid = false;
     private int mId3Seq = 0;
-    private String mLastRxHex = "";
-    private int mRxRepeat = 0;
     private int mId3Gen = 0;
     public Handler mHandler = new Handler() { // from class: com.nwd.can.service.impl.carcase.honda.raise.CanManager.1
         @Override // android.os.Handler
@@ -1877,14 +1875,7 @@ public class CanManager extends AbsCanManager<ICanManager4UiCallback> implements
         if (bArr == null) {
             return;
         }
-        String rxHex = CanMonitorLogger.hex(bArr);
-        if (!rxHex.equals(this.mLastRxHex)) {
-            CanMonitorLogger.log("RX", rxHex + (this.mRxRepeat > 0 ? " (prev x" + (this.mRxRepeat + 1) + ")" : ""));
-            this.mLastRxHex = rxHex;
-            this.mRxRepeat = 0;
-        } else {
-            this.mRxRepeat++;
-        }
+        CanMonitorLogger.rx(bArr);
         if (getCanProtocal() != null) {
             try {
                 CanProtocalUtil.receive(getCanProtocal(), bArr, this.canProtocalCallback, this.mCarVersionKey);

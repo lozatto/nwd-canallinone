@@ -1657,6 +1657,11 @@ public class CanProtocalUtil extends AbsCanProtocalUtil {
         if (uartCommunication == null || absCanProtocal == null || dateUtil == null) {
             return;
         }
+        // Boot log showed "TX_TIME 25-6-10 2:35:10" (unsynced RTC default) ~13 s before the real time arrived,
+        // pushing a wrong clock to the i-MID. Skip until the system clock is plausible (synced by GPS/NTP/user).
+        if (dateUtil.getYear() < 2026) {
+            return;
+        }
         int year2d = dateUtil.getYear() % 100;
         int month = dateUtil.getMonth() + 1;
         int day = dateUtil.getDayOfMonth();
