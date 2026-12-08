@@ -174,6 +174,16 @@ public class CanManager extends AbsCanManager<ICanManager4UiCallback> implements
                         sendMessageDelayed(obtainMessage(CanSourceManager.MSG_FYT_ACC, message.arg1, message.arg2 + 1), 300L);
                     }
                     break;
+                case MSG_NAV_TEST: {
+                    // EXPERIMENT can_nav_test.on: isolated 9C (navigation) frame every 3 s; idle poll every 5 s.
+                    byte[] nav = CanMonitorLogger.navTestPayload();
+                    CanSourceManager nsm = CanSourceManager.getInstance(CanManager.this.mContext);
+                    if (nav != null && nsm != null && nsm.mPowerState != 0) {
+                        CanProtocalUtil.requestRawFrame(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), (byte) -100, nav);
+                    }
+                    sendEmptyMessageDelayed(MSG_NAV_TEST, nav != null ? 3000L : 5000L);
+                    break;
+                }
                 case MSG_SEND_BT_NAME:
                     CanManager.this.sendBtDeviceName(message.arg1);
                     break;
@@ -910,6 +920,7 @@ public class CanManager extends AbsCanManager<ICanManager4UiCallback> implements
     private static final String BT_NAME_FLAG_ON = "can_btname.on";
     private static final String BT_NAME_FLAG_OFF = "can_btname.off";
     private static final int MSG_SEND_BT_NAME = 20;
+    private static final int MSG_NAV_TEST = 21;
     private static final long BT_NAME_MIN_DELAY_MS = 400L;
     private static final int BT_NAME_MAX_CHARS = 15;
     private static final int[] BT_NAME_PROFILES = {11, 16, 2, 1}; // A2DP_SINK(hidden), HEADSET_CLIENT(hidden), A2DP, HEADSET
@@ -1720,6 +1731,8 @@ public class CanManager extends AbsCanManager<ICanManager4UiCallback> implements
         CanMonitorLogger.init(this.mContext != null ? this.mContext : context);
         initCarConfig();
         CanSourceManager.sPowerHandler = this.mHandler;
+        this.mHandler.removeMessages(MSG_NAV_TEST);
+        this.mHandler.sendEmptyMessageDelayed(MSG_NAV_TEST, 5000L);
         this.mSafeAssistView = new SafeAssistView(context);
         this.mICameraManager = AbsManagerFactory.getInstance().getCameraManager(this.mContext, RemoteConstant.CameraSignal.DVR_DEFAULT, true);
         IKeyEventManager keyEventManager = AbsManagerFactory.getInstance().getKeyEventManager(this.mContext);

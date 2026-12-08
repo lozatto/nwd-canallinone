@@ -238,6 +238,76 @@ public class CanMonitorLogger {
         return sNoHijackOn;
     }
 
+    private static String sNavTestText = null;
+    private static byte[] sNavTestPayload = null;
+    private static long sNavTestTs = -100000L;
+
+    /**
+     * EXPERIMENT (OFF by default): isolated test of the RAISE "9C" navigation frame, never sent by stock NWD
+     * (honda/raise requestNaviSetting builds 9C 08 [icon] 00 [dist*10 hi] [dist*10 lo] 01 00 00 00 but never writes
+     * it). Enable with Download/can_nav_test.on. File content (re-read every 2 s):
+     *   empty            -> icon 7 (NWD byte for AutoNavi "turn right"), 300 m
+     *   "icon dist"      -> decimal NWD icon byte and distance in metres, e.g. "3 150" (3 = NWD byte for "left")
+     *   5+ hex tokens    -> raw 9C payload, sent as-is (length = token count), e.g. "07 00 0B B8 01 00 00 00"
+     * Returns the 9C payload, or null when the test is off / the file is invalid.
+     */
+    public static synchronized byte[] navTestPayload() {
+        long now = SystemClock.uptimeMillis();
+        if (now - sNavTestTs < 2000L && now >= sNavTestTs) {
+            return sNavTestPayload;
+        }
+        sNavTestTs = now;
+        String txt = null;
+        try {
+            File dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+            File f = dir != null ? new File(dir, "can_nav_test.on") : null;
+            if (f != null && f.exists() && f.length() < 256) {
+                byte[] buf = new byte[(int) f.length()];
+                java.io.FileInputStream in = new java.io.FileInputStream(f);
+                try {
+                    int n = in.read(buf);
+                    txt = n > 0 ? new String(buf, 0, n, "US-ASCII").trim() : "";
+                } finally {
+                    in.close();
+                }
+            }
+        } catch (Throwable ignored) {
+            txt = null;
+        }
+        if (txt == null) {
+            if (sNavTestText != null) {
+                log("NAV_TEST", "off");
+            }
+            sNavTestText = null;
+            sNavTestPayload = null;
+            return null;
+        }
+        if (txt.equals(sNavTestText)) {
+            return sNavTestPayload;
+        }
+        sNavTestText = txt;
+        byte[] p = null;
+        try {
+            String[] tok = txt.isEmpty() ? new String[0] : txt.split("[\\s,]+");
+            if (tok.length >= 5) {
+                p = new byte[Math.min(tok.length, 32)];
+                for (int i = 0; i < p.length; i++) {
+                    p[i] = (byte) Integer.parseInt(tok[i].replace("0x", ""), 16);
+                }
+            } else {
+                int icon = tok.length >= 1 ? Integer.parseInt(tok[0]) : 7;
+                int dist = tok.length >= 2 ? Integer.parseInt(tok[1]) : 300;
+                int d = Math.max(0, Math.min(dist * 10, 0xFFFF)); // same scaling as NWD requestNaviSetting
+                p = new byte[]{(byte) icon, 0, (byte) ((d >> 8) & 255), (byte) (d & 255), 1, 0, 0, 0};
+            }
+        } catch (Throwable t) {
+            p = null;
+        }
+        sNavTestPayload = p;
+        log("NAV_TEST", p == null ? "invalid file content '" + txt + "'" : "payload 9C " + hex(p) + " (from '" + txt + "')");
+        return p;
+    }
+
     public static String hex(byte[] data) {
         if (data == null) {
             return "null";
