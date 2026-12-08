@@ -30,7 +30,7 @@ javac -J-Xss8m -Xlint:-options -source 1.8 -target 1.8 -encoding UTF-8 -bootclas
   $S/carcase/honda/raise/CanProtocalUtil.java $S/carcase/honda/raise/CanManager.java \
   rea_source/sources/com/nwd/can/service/abs/AbsCanProtocalUtil.java \
   rea_source/sources/com/nwd/can/service/protocal/hiworld/HWCanProtocal5AA5.java \
-  $S/carcase/honda_civic_crv/hiworld/CanProtocalUtil.java
+  $S/carcase/honda_civic_crv/hiworld/CanProtocalUtil.java $S/carcase/honda_civic_crv/hiworld/CanManager.java
 
 # keep ONLY the target classes (and their $ inner classes)
 : > "$T/kept.txt"
@@ -40,7 +40,7 @@ while IFS= read -r f; do
     if [ "$b" = "$k" ] || [[ "$b" == "$k\$"* ]]; then
       # CanManager/CanProtocalUtil only from honda/raise (javac may also emit other profiles' classes via -sourcepath)
       case "$k" in
-        CanManager) [[ "$f" == */carcase/honda/raise/* ]] || continue;;
+        CanManager) [[ "$f" == */carcase/honda/raise/* || "$f" == */carcase/honda_civic_crv/hiworld/* ]] || continue;;
         CanProtocalUtil) [[ "$f" == */carcase/honda/raise/* || "$f" == */carcase/honda_civic_crv/hiworld/* ]] || continue;;
       esac
       echo "$f" >> "$T/kept.txt"
@@ -62,11 +62,12 @@ AD="$T/work/smali/com/nwd/can/service/abs"; HD="$T/work/smali_classes2/com/nwd/c
 [ -f "$AD/AbsCanProtocalUtil.smali" ] && [ -f "$HD/HWCanProtocal5AA5.smali" ] || { echo "unexpected dex layout for AbsCanProtocalUtil/HWCanProtocal5AA5" >&2; exit 1; }
 cp -f "$T"/smali/smali/com/nwd/can/service/abs/AbsCanProtocalUtil.smali "$AD/"
 cp -f "$T"/smali/smali/com/nwd/can/service/protocal/hiworld/HWCanProtocal5AA5.smali "$HD/"
-# Hiworld Civic 2012-2015 High (15) profile (classes.dex): i-MID date frame CB.
+# Hiworld Civic 2012-2015 High (15) profile (classes.dex): i-MID date frame CB, radio text, music apps (hwMedia).
 CD="$T/work/smali/com/nwd/can/service/impl/carcase/honda_civic_crv/hiworld"
-[ -f "$CD/CanProtocalUtil.smali" ] || { echo "unexpected dex layout for honda_civic_crv/hiworld" >&2; exit 1; }
-rm -f "$CD/CanProtocalUtil.smali" "$CD/CanProtocalUtil"\$*.smali
+[ -f "$CD/CanProtocalUtil.smali" ] && [ -f "$CD/CanManager.smali" ] || { echo "unexpected dex layout for honda_civic_crv/hiworld" >&2; exit 1; }
+for n in CanManager CanProtocalUtil; do rm -f "$CD/$n.smali" "$CD/$n"\$*.smali; done
 cp -f "$T"/smali/smali/com/nwd/can/service/impl/carcase/honda_civic_crv/hiworld/CanProtocalUtil*.smali "$CD/"
+cp -f "$T"/smali/smali/com/nwd/can/service/impl/carcase/honda_civic_crv/hiworld/CanManager*.smali "$CD/"
 
 # MediaSessionWatcher needs android.permission.MEDIA_CONTENT_CONTROL (getActiveSessions(null)). The stock manifest does
 # not declare it, so a freshly decoded work_apk/ would silently build an APK without it. Inject it when missing.

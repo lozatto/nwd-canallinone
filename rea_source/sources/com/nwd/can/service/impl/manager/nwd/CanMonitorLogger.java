@@ -273,6 +273,132 @@ public class CanMonitorLogger {
         log(tag, h + (rep > 0 ? " (prev x" + (rep + 1) + ")" : ""));
     }
 
+    // ---------------------------------------------------------------------------------------------------------
+    // Hiworld 5A A5, Civic 2012-2015 High (15) profile (honda_civic_crv/hiworld): music-app metadata to the i-MID.
+    // Stock sent E5/E2/E4/E3 with Thread.sleep(100) on the caller (main) thread on EVERY call, including the
+    // progress tick of MediaSessionWatcher, so the 4 ID3 frames were resent every few seconds (flicker, the same
+    // bug fixed for Raise). Here (classes2.dex, classes.dex is at the 64K limit):
+    //   - E1 0D "NNN MMSS" progress line only when its text changes;
+    //   - ID3 only when title/artist/album change, once, spaced 300 ms, off the caller thread (main Handler);
+    //   - UTF-16BE (stock encoding of this profile), max 15 chars, emoji/surrogates and control chars removed;
+    //   - leaving USB / resetLastTrack clears the dedup so returning to the app resends the text.
+    // Frames: E2 title, E4 artist, E3 album, E5 folder (blank). Download/can_hw_id3swap.on swaps E2<->E4
+    // (honda/hiworld HDF3 puts the track name in E4 on the Civic 12-15 High).
+    // ---------------------------------------------------------------------------------------------------------
+    private static android.os.Handler sHwHandler;
+    private static String sHwKey = null;
+    private static String sHwLine = null;
+    private static int sHwGen = 0;
+
+    public static synchronized void hwReset() {
+        sHwKey = null;
+        sHwLine = null;
+        sHwGen++;
+    }
+
+    /**
+     * Called by honda_civic_crv/hiworld CanManager from both onCanSourceChange(int) (info == null) and
+     * onCanSourceChange(int, info). Single entry point on purpose (one method reference in classes.dex).
+     */
+    public static synchronized void hwMedia(final com.android.utils.uart.UartCommunication uart,
+                                            final com.nwd.can.service.abs.AbsCanProtocal p, int src,
+                                            com.nwd.can.sdk.data.media.AbsMediaInfo info) {
+        if (src != -128 && src != -127) {
+            hwReset();
+            return;
+        }
+        if (uart == null || p == null || !(info instanceof com.nwd.can.sdk.data.media.MediaInfo)) {
+            return;
+        }
+        com.nwd.can.sdk.data.media.MediaInfo mi = (com.nwd.can.sdk.data.media.MediaInfo) info;
+        String line = String.format(Locale.US, "%03d %02d%02d", Math.max(0, Math.min(999, mi.getCurNum())),
+                Math.max(0, Math.min(99, mi.getCurMinute())), Math.max(0, Math.min(59, mi.getCurSecond())));
+        if (!line.equals(sHwLine)) {
+            sHwLine = line;
+            hwWrite(uart, p, (byte) -31, 13, asciiBytes(line), 13);
+        }
+        String title = hwClean(mi.getMediaName());
+        String artist = hwClean(mi.getMediaArtist());
+        String album = hwClean(mi.getMediaAlbum());
+        String key = title + "|" + artist + "|" + album;
+        if (key.equals(sHwKey)) {
+            return;
+        }
+        sHwKey = key;
+        final int gen = ++sHwGen;
+        boolean swap = downloadFileExists("can_hw_id3swap.on");
+        final byte[][] data = {utf16be(""), utf16be(title), utf16be(artist), utf16be(album)};
+        final byte[] cmds = {(byte) -27, swap ? (byte) -28 : (byte) -30, swap ? (byte) -30 : (byte) -28, (byte) -29};
+        log("HW_ID3", "t=" + tag(title) + " a=" + tag(artist) + " al=" + tag(album) + (swap ? " swap" : ""));
+        if (sHwHandler == null) {
+            sHwHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+        }
+        for (int k = 0; k < cmds.length; k++) {
+            final byte cmd = cmds[k];
+            final byte[] d = data[k];
+            sHwHandler.postDelayed(new Runnable() {
+                public void run() {
+                    synchronized (CanMonitorLogger.class) {
+                        if (gen != sHwGen) {
+                            return; // track changed / source left: a newer sequence owns the i-MID
+                        }
+                    }
+                    hwWrite(uart, p, cmd, -1, d, 32);
+                }
+            }, 300L * k);
+        }
+    }
+
+    private static void hwWrite(com.android.utils.uart.UartCommunication uart, com.nwd.can.service.abs.AbsCanProtocal p,
+                                byte cmd, int mode, byte[] payload, int len) {
+        try {
+            byte[] f = p.generateNullProtocal(len, cmd);
+            int off = p.getProtocalStartOffset();
+            int pos = off;
+            int max = len;
+            if (mode >= 0) {
+                f[pos++] = (byte) mode;
+                max--;
+            }
+            int n = Math.min(payload.length, len == 32 ? 30 : max);
+            System.arraycopy(payload, 0, f, pos, n);
+            com.nwd.can.service.abs.AbsCanProtocalUtil.addCheckSumAndWriteData2Uart4CanBox(uart, p, f);
+        } catch (Throwable t) {
+            log("HW_ID3", "write error " + t);
+        }
+    }
+
+    private static String hwClean(String s) {
+        if (s == null) {
+            return "";
+        }
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < s.length() && b.length() < 15; i++) {
+            char c = s.charAt(i);
+            if (Character.isSurrogate(c) || c < 0x20 || (c >= 0x7F && c < 0xA0) || (c >= 0xFE00 && c <= 0xFE0F) || c == 0x200D) {
+                continue;
+            }
+            b.append(c);
+        }
+        return b.toString().trim();
+    }
+
+    private static byte[] utf16be(String s) {
+        try {
+            return s.getBytes("UnicodeBigUnmarked");
+        } catch (Throwable t) {
+            return new byte[0];
+        }
+    }
+
+    private static byte[] asciiBytes(String s) {
+        try {
+            return s.getBytes("US-ASCII");
+        } catch (Throwable t) {
+            return new byte[0];
+        }
+    }
+
     /**
      * Test screen ("CAN Teste" launcher icon): sends raw frames to the CAN box through the ACTIVE car profile
      * (AbsCanFactory.mCanManager: its protocol builds the header/length/checksum, its UART writes), so it works with
@@ -318,6 +444,17 @@ public class CanMonitorLogger {
                 {"Banda E1 02 + 98.1", "E1 02 \"    98.1\""},
                 {"Banda E1 03 + 98.1", "E1 03 \"    98.1\""},
                 {"Data: CB 08/12/2026 19:30", "CB 00 13 1E 00 02 00 1A 0C 08 00"},
+                // Volume as the profile 15 sends it: E6 [flags 80=USB 40=BT 20=mudo] 00 00 00 [vol] 00 00 00 00 00.
+                {"Vol E6: 15", "E6 00 00 00 00 0F 00 00 00 00 00"},
+                {"Vol E6: 15 + USB", "E6 80 00 00 00 0F 00 00 00 00 00"},
+                {"Vol E6: 15 + BT", "E6 40 00 00 00 0F 00 00 00 00 00"},
+                {"Vol E6: mudo", "E6 20 00 00 00 00 00 00 00 00 00"},
+                // Car type stored in the box (echoed in RX 11 bytes 8-9; this box reports 1D 00 = HDF3 Civic Low).
+                // Persistent in the box: note which one makes radio/volume appear, then keep it.
+                {"Tipo 24 1F 02 (Civic H)", "24 1F 02"},
+                {"Tipo 24 1D 02 (Civic L)", "24 1D 02"},
+                {"Tipo 24 1C 02 (Civic H NA)", "24 1C 02"},
+                {"Tipo 24 19 02 (Civic H Oc)", "24 19 02"},
                 {"Fonte: Radio", "E1 01"},
                 {"Fonte: USB", "E1 0D"},
                 {"Fonte: BT musica", "E1 85"},

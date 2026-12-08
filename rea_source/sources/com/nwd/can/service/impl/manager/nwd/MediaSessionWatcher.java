@@ -62,6 +62,7 @@ public class MediaSessionWatcher {
         this.mFixTitle = null;
         this.mFixArtist = "";
         this.mFixAlbum = "";
+        CanMonitorLogger.hwReset();
     }
 
     public void onPowerWakeUp() {
