@@ -158,6 +158,22 @@ public class CanManager extends AbsCanManager<ICanManager4UiCallback> implements
                         CanManager.this.mId3State = ID3_ABORTED;
                     }
                     break;
+                case CanSourceManager.MSG_FYT_ACC:
+                    // FYT #4 (com.syu.ms j0/j3$d/$e): on every ACC change, 4x "81 01 [acc]" + "90 02 30 00".
+                    // arg1 = power state, arg2 = repetitions already sent (0 = new power change from CanSourceManager).
+                    if (message.arg2 == 0) {
+                        removeMessages(CanSourceManager.MSG_FYT_ACC); // a newer change restarts the sequence
+                        if (!CanMonitorLogger.fyt(CanMonitorLogger.FYT_ACC)) {
+                            break;
+                        }
+                        CanMonitorLogger.log("TX_FYT", "ACC sequence state=" + message.arg1);
+                    }
+                    AbsCanProtocalUtil.requestCanBoxConnect(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), (byte) -127, message.arg1 == 1);
+                    CanProtocalUtil.requestRawFrame(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), (byte) -112, (byte) 48, (byte) 0);
+                    if (message.arg2 < 3) {
+                        sendMessageDelayed(obtainMessage(CanSourceManager.MSG_FYT_ACC, message.arg1, message.arg2 + 1), 300L);
+                    }
+                    break;
                 case MSG_SEND_BT_NAME:
                     CanManager.this.sendBtDeviceName(message.arg1);
                     break;
@@ -548,7 +564,7 @@ public class CanManager extends AbsCanManager<ICanManager4UiCallback> implements
                 // Native i-MID "BT Audio" mode. While in it the RAISE box must receive no C3 and no CB 2/3/4/5.
                 if (isSpecial) {
                     // FYT (com.syu.ms, RAISE Civic 2014) uses C0 0B 13 for BT audio; NWD stock uses C0 0B 30.
-                    byte btaMode = CanMonitorLogger.fytBtaEnabled() ? (byte) 19 : (byte) 48;
+                    byte btaMode = CanMonitorLogger.fyt(CanMonitorLogger.FYT_BTA) ? (byte) 19 : (byte) 48;
                     CanMonitorLogger.log("SRC", "src=21 BT Audio C0 0B " + String.format("%02X", btaMode & 255) + (btaMode == 19 ? " (FYT)" : ""));
                     CanProtocalUtil.requestSourceSetting(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), (byte) 11, btaMode);
                 } else {
@@ -725,7 +741,7 @@ public class CanManager extends AbsCanManager<ICanManager4UiCallback> implements
     public IVolumeManager.ICanVolumeChangeListener mVolumeChangeLister = new IVolumeManager.ICanVolumeChangeListener() { // from class: com.nwd.can.service.impl.carcase.honda.raise.CanManager.5
         @Override // com.nwd.can.service.abs.manager.IVolumeManager.ICanVolumeChangeListener
         public void onVolumeStatusChange(boolean z, int i) {
-            if (CanMonitorLogger.fytVolumeEnabled()) {
+            if (CanMonitorLogger.fyt(CanMonitorLogger.FYT_VOLUME)) {
                 // FYT encoding (com.syu.ms k0/c0.D0): clamp 0..36, bit7 = mute (volume kept in the low bits).
                 int v = Math.max(0, Math.min(i, 36));
                 int b = (z || v == 0) ? (v | 0x80) : v;
@@ -745,6 +761,11 @@ public class CanManager extends AbsCanManager<ICanManager4UiCallback> implements
         public void onStatusChange(byte b, boolean z) {
             if (b == 1 && z) {
                 AbsCanProtocalUtil.requestCanBoxConnect(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), (byte) -127, z);
+                if (CanMonitorLogger.fyt(CanMonitorLogger.FYT_REQ)) {
+                    // FYT #5 (com.syu.ms j0/j3$f): data requests when the box connects.
+                    CanProtocalUtil.requestRawFrame(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), (byte) -112, (byte) 22, (byte) 0);
+                    CanProtocalUtil.requestRawFrame(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), (byte) -112, (byte) 113, (byte) 0);
+                }
                 CanProtocalUtil.requestTimeSetting(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), DateUtil.getInstance(CanManager.this.mContext));
                 CanProtocalUtil.mCentralState.mUser_DateFormat_ls = ShareUtil.getData(CanManager.this.mContext, "mUser_DateFormat_ls");
                 CanProtocalUtil.mCentralState.mSettingType = 925;
@@ -1698,6 +1719,7 @@ public class CanManager extends AbsCanManager<ICanManager4UiCallback> implements
     public void initManager(Context context) {
         CanMonitorLogger.init(this.mContext != null ? this.mContext : context);
         initCarConfig();
+        CanSourceManager.sPowerHandler = this.mHandler;
         this.mSafeAssistView = new SafeAssistView(context);
         this.mICameraManager = AbsManagerFactory.getInstance().getCameraManager(this.mContext, RemoteConstant.CameraSignal.DVR_DEFAULT, true);
         IKeyEventManager keyEventManager = AbsManagerFactory.getInstance().getKeyEventManager(this.mContext);

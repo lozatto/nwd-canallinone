@@ -53,6 +53,7 @@ Não assuma comportamento de outros perfis (`honda/binary`, `honda/simple`, etc.
 
 ## 4. Regras de Compilação (`javac` / `d8` / `apktool` / `apksigner`)
 
+- **Limite de 64K no `classes.dex`:** ele tem ~65.527 referências de método (sobram ~9). Cada método, classe anônima, `Runnable`/interface novos em `honda/raise` (ou chamadas novas dele para outros métodos) somam no `classes.dex`; passar de 65.536 quebra o `apktool b` com `Unsigned short value out of range: 65536`. Coloque lógica nova em `CanSourceManager`/`MediaSessionWatcher`/`CanMonitorLogger` (`classes2.dex`, ~41K livres), reaproveite o `mHandler` (novo `case` em vez de `Runnable`) e acessores únicos (ex.: `CanMonitorLogger.fyt(int)`).
 - Sempre passe **`-J-Xss8m`** no `javac` (o código descompilado tem métodos grandes que estouram a stack padrão).
 - Sempre passe **`-sourcepath "stubs;rea_source\sources"`** com `stubs` **primeiro**, evitando que o `javac` puxe arquivos quebrados do dump completo do JADX.
 - Filtre apenas os `.class` pertencentes às 5 classes alvo (`CanMonitorLogger`, `CanProtocalUtil`, `CanManager`, `CanSourceManager`, `MediaSessionWatcher` e suas `$*.class`) antes de rodar `d8 --min-api 21`.

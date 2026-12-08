@@ -1366,7 +1366,7 @@ public class CanProtocalUtil extends AbsCanProtocalUtil {
         }
         byte[] generateNullProtocal = absCanProtocal.generateNullProtocal(6, (byte) -61);
         int protocalStartOffset = absCanProtocal.getProtocalStartOffset();
-        if (CanMonitorLogger.fytC3Enabled()) {
+        if (CanMonitorLogger.fyt(CanMonitorLogger.FYT_C3)) {
             // FYT layout: total as 16-bit little endian (FYT never sends total < current track).
             int total = Math.max(mediaInfo.getTotalNum(), mediaInfo.getCurNum());
             generateNullProtocal[protocalStartOffset] = (byte) (total & 255);
@@ -1591,14 +1591,26 @@ public class CanProtocalUtil extends AbsCanProtocalUtil {
         }
         byte[] generateNullProtocal = absCanProtocal.generateNullProtocal(4, (byte) -62);
         int protocalStartOffset = absCanProtocal.getProtocalStartOffset();
+        boolean fyt = CanMonitorLogger.fyt(CanMonitorLogger.FYT_RADIO);
         if (radioInfo.getBandType() < 3) {
-            generateNullProtocal[protocalStartOffset] = (byte) (radioInfo.getBandType() + 1);
+            // FYT (com.syu.ms k0/c0.f): FM1=1, FM2=2, FM3=0. NWD stock: FM3=3.
+            int band = radioInfo.getBandType() + 1;
+            if (fyt && band == 3) {
+                band = 0;
+            }
+            generateNullProtocal[protocalStartOffset] = (byte) band;
         } else {
             generateNullProtocal[protocalStartOffset] = 16;
         }
         generateNullProtocal[protocalStartOffset + 1] = (byte) (radioInfo.getFrequency() & 255);
         generateNullProtocal[protocalStartOffset + 2] = (byte) ((radioInfo.getFrequency() >> 8) & 255);
-        generateNullProtocal[protocalStartOffset + 3] = radioInfo.getPrefebNumber();
+        int preset = radioInfo.getPrefebNumber() & 255;
+        if (fyt && preset > 0) {
+            // FYT: preset folded into 1..6 (7 -> 1, 12 -> 6); 0 = no preset.
+            int r = preset % 6;
+            preset = r == 0 ? 6 : r;
+        }
+        generateNullProtocal[protocalStartOffset + 3] = (byte) preset;
         CanMonitorLogger.log("TX_RADIO", "band=" + radioInfo.getBandType() + " freq=" + radioInfo.getFrequency() + " bytes=" + CanMonitorLogger.hex(generateNullProtocal));
         AbsCanProtocalUtil.addCheckSumAndWriteData2Uart4CanBox(uartCommunication, absCanProtocal, generateNullProtocal);
     }
@@ -1666,11 +1678,37 @@ public class CanProtocalUtil extends AbsCanProtocalUtil {
         generateNullProtocal[protocalStartOffset + 1] = hour;
         generateNullProtocal[protocalStartOffset + 2] = (byte) minute;
         generateNullProtocal[protocalStartOffset + 3] = (byte) second;
-        if (minute != sLastLogMin) {
+        boolean logNow = minute != sLastLogMin;
+        if (logNow) {
             sLastLogMin = minute;
             CanMonitorLogger.log("TX_TIME", year2d + "-" + month + "-" + day + " " + dateUtil.getHour() + ":" + minute + ":" + second);
         }
         AbsCanProtocalUtil.addCheckSumAndWriteData2Uart4CanBox(uartCommunication, absCanProtocal, generateNullProtocal);
+        if (CanMonitorLogger.fyt(CanMonitorLogger.FYT_CLOCK)) {
+            // FYT RAISE Civic 2012/2014 clock (j0/j3$g): C8 04 00 [12h?1:0] [hour 0..23] [minute]. Sub 0x00 is not
+            // one of the C8 ambient-light sub-commands (1,2,3,16..22,48). Sent in addition to C6 50 (opt-in).
+            byte[] c8 = absCanProtocal.generateNullProtocal(4, (byte) -56);
+            int o = absCanProtocal.getProtocalStartOffset();
+            c8[o] = 0;
+            c8[o + 1] = (byte) (is24 ? 0 : 1);
+            c8[o + 2] = (byte) dateUtil.getHour();
+            c8[o + 3] = (byte) minute;
+            AbsCanProtocalUtil.addCheckSumAndWriteData2Uart4CanBox(uartCommunication, absCanProtocal, c8);
+            if (logNow) {
+                CanMonitorLogger.log("TX_TIME", "FYT C8 " + CanMonitorLogger.hex(c8));
+            }
+        }
+    }
+
+    /** Raw RAISE frame "cmd len data" (FYT ports: 81 ACC state, 90 data requests). Logged as TX_FYT. */
+    public static final void requestRawFrame(UartCommunication uartCommunication, AbsCanProtocal absCanProtocal, byte cmd, byte... data) {
+        if (uartCommunication == null || absCanProtocal == null || data == null) {
+            return;
+        }
+        byte[] frame = absCanProtocal.generateNullProtocal(data.length, cmd);
+        System.arraycopy(data, 0, frame, absCanProtocal.getProtocalStartOffset(), data.length);
+        AbsCanProtocalUtil.addCheckSumAndWriteData2Uart4CanBox(uartCommunication, absCanProtocal, frame);
+        CanMonitorLogger.log("TX_FYT", CanMonitorLogger.hex(frame));
     }
 
     public static void requestTouchSetting(UartCommunication uartCommunication, AbsCanProtocal absCanProtocal, int i, int i2) {

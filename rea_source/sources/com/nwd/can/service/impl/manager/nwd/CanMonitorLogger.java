@@ -192,46 +192,50 @@ public class CanMonitorLogger {
         sFytVolume = sFytAll && downloadFileExists(FLAG_FYT_VOLUME_ON);
     }
 
-    /** FYT #1 (ON, kill: can_fyt_bta.off): BT Music source C0 0B 13 instead of C0 0B 30. Still no C3/CB there. */
-    public static boolean fytBtaEnabled() {
+    public static final int FYT_BTA = 1;    // ON  (kill can_fyt_bta.off): BT Music C0 0B 13 instead of 0B 30
+    public static final int FYT_C3 = 2;     // ON  (kill can_fyt_c3.off): USB C3 06 [total lo][total hi][track..][min][sec]
+    public static final int FYT_VOLUME = 3; // OFF (opt-in can_fyt_volume.on): C4 01 [vol 0..36 | 0x80 muted]
+    public static final int FYT_ACC = 4;    // ON  (kill can_fyt_acc.off): 4x (81 01 [acc] + 90 02 30 00) per power change
+    public static final int FYT_REQ = 5;    // ON  (kill can_fyt_req.off): 90 02 16 00 + 90 02 71 00 on box connect
+    public static final int FYT_RADIO = 6;  // ON  (kill can_fyt_radio.off): C2 FM3 = 0, preset folded into 1..6
+    public static final int FYT_CLOCK = 10; // OFF (opt-in can_fyt_clock.on): also C8 04 00 [12h] hh mm after C6 50
+
+    /**
+     * Behaviour ported from FYT com.syu.ms (RAISE Honda XP1 Civic/CR-V 2012-2014). Download/can_fyt.off disables all.
+     * One accessor on purpose: classes.dex is at the 64K method-reference limit.
+     */
+    public static boolean fyt(int which) {
         refreshFlags();
-        return sFytBta;
+        switch (which) {
+            case FYT_BTA: return sFytBta;
+            case FYT_C3: return sFytC3;
+            case FYT_VOLUME: return sFytVolume;
+            case FYT_ACC: return sFytAcc;
+            case FYT_REQ: return sFytReq;
+            case FYT_RADIO: return sFytRadio;
+            case FYT_CLOCK: return sFytClock;
+            default: return false;
+        }
     }
 
-    /** FYT #2 (ON, kill: can_fyt_c3.off): USB C3 06 [total lo][total hi][track lo][track hi][min][sec]. */
-    public static boolean fytC3Enabled() {
+    /**
+     * Metadata fixes P1 (keep fields on partial/empty update), P2 (snapshot + ignore stale NWD overwrite) and
+     * P4 (normalized dedup key). ON by default. Kill switch: create Download/can_mediafix.off (re-read every 2 s).
+     */
+    public static boolean mediaFixEnabled() {
         refreshFlags();
-        return sFytC3;
+        return sFixOn;
     }
 
-    /** FYT #4 (ON, kill: can_fyt_acc.off): on every power on/off, 4x (81 01 [acc] + 90 02 30 00). */
-    public static boolean fytAccEnabled() {
+    /**
+     * P3 (opt-in, OFF by default): do not let a background media update take over the i-MID source while the
+     * current source is radio/AUX/CD. Enable by creating Download/can_media_nohijack.on (re-read every 2 s).
+     * Default OFF because Spotify/YouTube have no app id in CanSourceManager: today the takeover is the only way
+     * they become the i-MID source after radio/AUX.
+     */
+    public static boolean noHijackEnabled() {
         refreshFlags();
-        return sFytAcc;
-    }
-
-    /** FYT #5 (ON, kill: can_fyt_req.off): when the box connects, 90 02 16 00 and 90 02 71 00 (data requests). */
-    public static boolean fytReqEnabled() {
-        refreshFlags();
-        return sFytReq;
-    }
-
-    /** FYT #6/#7 (ON, kill: can_fyt_radio.off): C2 band FM3 = 0 (NWD: 3) and preset folded into 1..6. */
-    public static boolean fytRadioEnabled() {
-        refreshFlags();
-        return sFytRadio;
-    }
-
-    /** FYT #10 (OFF, opt-in: can_fyt_clock.on): also send the FYT clock C8 04 00 [12h] hh mm after C6 50. */
-    public static boolean fytClockEnabled() {
-        refreshFlags();
-        return sFytClock;
-    }
-
-    /** FYT #3 (OFF, opt-in: can_fyt_volume.on): C4 01 [vol 0..36 | 0x80 when muted or 0]. */
-    public static boolean fytVolumeEnabled() {
-        refreshFlags();
-        return sFytVolume;
+        return sNoHijackOn;
     }
 
     public static String hex(byte[] data) {
