@@ -34,6 +34,7 @@ import com.nwd.can.service.impl.carcase.honda.ICanManager4UiInterface;
 import com.nwd.can.service.impl.carcase.honda.ICommonParams;
 import com.nwd.can.service.impl.carcase.honda_civic_crv.hiworld.CanProtocalUtil;
 import com.nwd.can.service.impl.carcase.honda_civic_crv.hiworld.ProtocalConst;
+import com.nwd.can.service.impl.manager.nwd.CanSourceManager;
 import com.nwd.can.service.util.CanDBUtil;
 import com.nwd.can.service.util.DateUtil;
 import com.nwd.can.service.util.task.TimeTask;
@@ -95,84 +96,46 @@ public class CanManager extends AbsCanManager<ICanManager4UiCallback> implements
         public void onCanSourceChange(int i) {
             // Leaving USB clears the music dedup (classes2 helper) so the text is resent when the app returns.
             com.nwd.can.service.impl.manager.nwd.CanMonitorLogger.hwMedia(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), i, null);
+            byte hiworldMode = 0;
+            boolean sendMode = true;
             if (i == -128 || i == -127) {
-                if (CanManager.mLastSource != 13) {
-                    byte unused = CanManager.mLastSource = (byte) 13;
-                    CanProtocalUtil.requestSourceInfoAndString(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), (byte) 13, "");
+                hiworldMode = (byte) 0x0D; // USB
+            } else if (i == -125) {
+                hiworldMode = (byte) 0x85; // BT Music
+            } else if (i == 7 || i == 20 || i == 26) {
+                hiworldMode = (byte) 0x0C; // AUX
+            } else if (i == 1 || i == 18) {
+                hiworldMode = (byte) 0x07; // CD/DVD
+            } else if (i == 2) {
+                hiworldMode = (byte) 0x0B; // iPod
+            } else if (i == 21) {
+                hiworldMode = (byte) 0x85; // BT Audio
+            } else if (i == 4) {
+                // Radio: send band mode (FM1=0x01, FM2=0x02, FM3=0x03) before frequency text
+                com.nwd.can.service.impl.manager.nwd.CanSourceManager sm = com.nwd.can.service.impl.manager.nwd.CanSourceManager.getInstance(CanManager.this.mContext);
+                RadioInfo radioInfo = sm != null ? sm.mRadio : null;
+                if (radioInfo != null) {
+                    byte bandType = radioInfo.getBandType();
+                    if (bandType == 0) hiworldMode = 1;
+                    else if (bandType == 1) hiworldMode = 2;
+                    else if (bandType == 2) hiworldMode = 3;
+                    else hiworldMode = 1;
+                    CanProtocalUtil.requestSourceInfoAndString(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), hiworldMode, "");
                 }
-                if (CanManager.this.mIsUSB) {
-                    return;
-                }
-                CanManager.this.mIsUSB = true;
-                CanProtocalUtil.requestCarIncoState(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), CanManager.this.mIsUSB, CanManager.this.mIsBtConnect, CanManager.this.mIsMute, CanManager.this.mvol);
-                return;
+                sendMode = false; // already sent above
+            } else if (i == 5) {
+                hiworldMode = (byte) 0x0A; // BT Phone
+            } else {
+                sendMode = false;
             }
-            if (i == -125) {
-                if (CanManager.mLastSource != 10) {
-                    byte unused2 = CanManager.mLastSource = (byte) 10;
-                    CanProtocalUtil.requestSourceInfoAndString(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), (byte) 10, "");
-                }
-                if (CanManager.this.mIsUSB) {
-                    CanManager.this.mIsUSB = false;
-                    CanProtocalUtil.requestCarIncoState(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), CanManager.this.mIsUSB, CanManager.this.mIsBtConnect, CanManager.this.mIsMute, CanManager.this.mvol);
-                    return;
-                }
-                return;
+            if (sendMode && hiworldMode != 0) {
+                CanProtocalUtil.requestSourceInfoAndString(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), hiworldMode, "");
             }
-            if (i == 7) {
-                CanProtocalUtil.requestSourceInfoAndString(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), (byte) 12, "");
-                if (CanManager.this.mIsUSB) {
-                    CanManager.this.mIsUSB = false;
-                    CanProtocalUtil.requestCarIncoState(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), CanManager.this.mIsUSB, CanManager.this.mIsBtConnect, CanManager.this.mIsMute, CanManager.this.mvol);
-                    return;
-                }
-                return;
-            }
-            if (i == 21) {
-                CanProtocalUtil.requestSourceInfoAndString(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), (byte) 10, "");
-                if (CanManager.this.mIsUSB) {
-                    CanManager.this.mIsUSB = false;
-                    CanProtocalUtil.requestCarIncoState(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), CanManager.this.mIsUSB, CanManager.this.mIsBtConnect, CanManager.this.mIsMute, CanManager.this.mvol);
-                    return;
-                }
-                return;
-            }
-            if (i == 1) {
-                if (CanManager.mLastSource != 7) {
-                    byte unused3 = CanManager.mLastSource = (byte) 7;
-                    CanProtocalUtil.requestSourceInfoAndString(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), (byte) 7, "");
-                }
+            if (i == -128 || i == -127 || i == -125 || i == 7 || i == 20 || i == 26 || i == 1 || i == 18 || i == 2 || i == 21) {
                 if (CanManager.this.mIsUSB) {
                     CanManager.this.mIsUSB = false;
                     CanProtocalUtil.requestCarIncoState(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), CanManager.this.mIsUSB, CanManager.this.mIsBtConnect, CanManager.this.mIsMute, CanManager.this.mvol);
-                    return;
                 }
-                return;
-            }
-            if (i == 2) {
-                CanProtocalUtil.requestSourceInfoAndString(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), (byte) 11, null);
-                if (CanManager.this.mIsUSB) {
-                    CanManager.this.mIsUSB = false;
-                    CanProtocalUtil.requestCarIncoState(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), CanManager.this.mIsUSB, CanManager.this.mIsBtConnect, CanManager.this.mIsMute, CanManager.this.mvol);
-                    return;
-                }
-                return;
-            }
-            if (i == 4) {
-                if (CanManager.this.mIsUSB) {
-                    CanManager.this.mIsUSB = false;
-                    CanProtocalUtil.requestCarIncoState(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), CanManager.this.mIsUSB, CanManager.this.mIsBtConnect, CanManager.this.mIsMute, CanManager.this.mvol);
-                    return;
-                }
-                return;
-            }
-            if (i != 5) {
-                return;
-            }
-            CanProtocalUtil.requestSourceInfoAndString(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), (byte) 8, "");
-            if (CanManager.this.mIsUSB) {
-                CanManager.this.mIsUSB = false;
-                CanProtocalUtil.requestCarIncoState(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), CanManager.this.mIsUSB, CanManager.this.mIsBtConnect, CanManager.this.mIsMute, CanManager.this.mvol);
             }
         }
 
@@ -339,6 +302,7 @@ public class CanManager extends AbsCanManager<ICanManager4UiCallback> implements
             this.mCameraOpenTask = rightCameraStatusOpenTask;
             rightCameraStatusOpenTask.start();
             CanProtocalUtil.requestCarType(getUart4CanBox(), getCanProtocal(), (byte) 11);
+            CanProtocalUtil.requestCarTypePersist(getUart4CanBox(), getCanProtocal(), (byte) 0x1F);
             CanProtocalUtil.requestSetTimeInfo(getUart4CanBox(), getCanProtocal(), DateUtil.getInstance(this.mContext));
             CanProtocalUtil.requestSourceInfoAndString(getUart4CanBox(), getCanProtocal(), (byte) -122, "");
         } catch (InterruptedException e) {

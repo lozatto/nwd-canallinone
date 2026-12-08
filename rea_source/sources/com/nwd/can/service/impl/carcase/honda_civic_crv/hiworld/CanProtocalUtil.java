@@ -133,6 +133,14 @@ public class CanProtocalUtil extends AbsCanProtocalUtil {
         AbsCanProtocalUtil.addCheckSumAndWriteData2Uart4CanBox(uartCommunication, absCanProtocal, generateNullProtocal);
     }
 
+    public static final void requestCarTypePersist(UartCommunication uartCommunication, AbsCanProtocal absCanProtocal, byte carType) {
+        byte[] generateNullProtocal = absCanProtocal.generateNullProtocal(2, (byte) 0x24);
+        int protocalStartOffset = absCanProtocal.getProtocalStartOffset();
+        generateNullProtocal[protocalStartOffset] = carType;
+        generateNullProtocal[protocalStartOffset + 1] = 2;
+        AbsCanProtocalUtil.addCheckSumAndWriteData2Uart4CanBox(uartCommunication, absCanProtocal, generateNullProtocal);
+    }
+
     public static void requestID3AlbumName(UartCommunication uartCommunication, AbsCanProtocal absCanProtocal, String str) {
         byte[] generateNullProtocal = absCanProtocal.generateNullProtocal(32, (byte) -29);
         int protocalStartOffset = absCanProtocal.getProtocalStartOffset();
