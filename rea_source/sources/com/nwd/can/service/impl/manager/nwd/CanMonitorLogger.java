@@ -444,6 +444,15 @@ public class CanMonitorLogger {
                 {"Banda E1 02 + 98.1", "E1 02 \"    98.1\""},
                 {"Banda E1 03 + 98.1", "E1 03 \"    98.1\""},
                 {"Data: CB 08/12/2026 19:30", "CB 00 13 1E 00 02 00 1A 0C 08 00"},
+                // honda_accord_high/hiworld (same Honda Hiworld box family, i-MID): SHORT E1 (8 bytes = mode + 7
+                // ASCII), FM mode 04 / AM 01, text "PP FFF.F"; volume E6 with bytes [2]=[3]=05 before the level.
+                {"Accord E1(8) 04 '01 98.1'", "E1 04 \"01 98.1\""},
+                {"Accord E1(8) 04 '01  98.'", "E1 04 \"01  98.\""},
+                {"Accord E1(8) 01 '01 98.1'", "E1 01 \"01 98.1\""},
+                {"Accord E1(8) 0D '0010312'", "E1 0D \"0010312\""},
+                {"Accord Vol E6 05 05 15", "E6 00 00 05 05 0F 00 00 00 00 00"},
+                {"Accord Vol E6 05 05 25", "E6 00 00 05 05 19 00 00 00 00 00"},
+                {"Accord Vol E6 mudo", "E6 20 00 05 05 00 00 00 00 00 00"},
                 // Volume as the profile 15 sends it: E6 [flags 80=USB 40=BT 20=mudo] 00 00 00 [vol] 00 00 00 00 00.
                 {"Vol E6: 15", "E6 00 00 00 00 0F 00 00 00 00 00"},
                 {"Vol E6: 15 + USB", "E6 80 00 00 00 0F 00 00 00 00 00"},
