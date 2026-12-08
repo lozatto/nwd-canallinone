@@ -122,6 +122,7 @@ New-Item -ItemType Directory -Force APK_PATCHED | Out-Null
   - `TX_SRC`, `TX_RADIO`, `TX_MEDIA`, `TX_ID3`, `TX_BT`, `TX_TIME` — frames enviados para a caixinha CAN
   - `MEDIA` / `MEDIA_SKIP` — metadados capturados pelo `MediaSessionWatcher`
   - `RX` / `ERR_RX` — frames recebidos da caixinha CAN e eventuais exceções de parsing
+- **Tela de teste "CAN Teste"** (ícone próprio no launcher): `CanMonitorLogger$TestActivity` envia frames RAISE crus (`CMD dados…`) via `CanSourceManager.MSG_RAW_TX` → handler do `CanManager` → `requestRawFrame` (log `TEST` + `TX_FYT`), e mostra o fim do `can_monitor.log`. A activity é injetada no manifesto pelo `scripts/build.sh`. Use-a para testar comandos novos antes de programá-los.
 - Nunca adicione logs em caminhos de alta frequência sem deduplicação (ex.: callbacks repetidos do Spotify), pois `CanMonitorLogger` faz I/O síncrono e pode travar a main thread.
 
 ---

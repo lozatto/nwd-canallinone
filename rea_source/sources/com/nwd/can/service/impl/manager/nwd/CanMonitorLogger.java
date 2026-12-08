@@ -238,76 +238,6 @@ public class CanMonitorLogger {
         return sNoHijackOn;
     }
 
-    private static String sNavTestText = null;
-    private static byte[] sNavTestPayload = null;
-    private static long sNavTestTs = -100000L;
-
-    /**
-     * EXPERIMENT (OFF by default): isolated test of the RAISE "9C" navigation frame, never sent by stock NWD
-     * (honda/raise requestNaviSetting builds 9C 08 [icon] 00 [dist*10 hi] [dist*10 lo] 01 00 00 00 but never writes
-     * it). Enable with Download/can_nav_test.on. File content (re-read every 2 s):
-     *   empty            -> icon 7 (NWD byte for AutoNavi "turn right"), 300 m
-     *   "icon dist"      -> decimal NWD icon byte and distance in metres, e.g. "3 150" (3 = NWD byte for "left")
-     *   5+ hex tokens    -> raw 9C payload, sent as-is (length = token count), e.g. "07 00 0B B8 01 00 00 00"
-     * Returns the 9C payload, or null when the test is off / the file is invalid.
-     */
-    public static synchronized byte[] navTestPayload() {
-        long now = SystemClock.uptimeMillis();
-        if (now - sNavTestTs < 2000L && now >= sNavTestTs) {
-            return sNavTestPayload;
-        }
-        sNavTestTs = now;
-        String txt = null;
-        try {
-            File dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
-            File f = dir != null ? new File(dir, "can_nav_test.on") : null;
-            if (f != null && f.exists() && f.length() < 256) {
-                byte[] buf = new byte[(int) f.length()];
-                java.io.FileInputStream in = new java.io.FileInputStream(f);
-                try {
-                    int n = in.read(buf);
-                    txt = n > 0 ? new String(buf, 0, n, "US-ASCII").trim() : "";
-                } finally {
-                    in.close();
-                }
-            }
-        } catch (Throwable ignored) {
-            txt = null;
-        }
-        if (txt == null) {
-            if (sNavTestText != null) {
-                log("NAV_TEST", "off");
-            }
-            sNavTestText = null;
-            sNavTestPayload = null;
-            return null;
-        }
-        if (txt.equals(sNavTestText)) {
-            return sNavTestPayload;
-        }
-        sNavTestText = txt;
-        byte[] p = null;
-        try {
-            String[] tok = txt.isEmpty() ? new String[0] : txt.split("[\\s,]+");
-            if (tok.length >= 5) {
-                p = new byte[Math.min(tok.length, 32)];
-                for (int i = 0; i < p.length; i++) {
-                    p[i] = (byte) Integer.parseInt(tok[i].replace("0x", ""), 16);
-                }
-            } else {
-                int icon = tok.length >= 1 ? Integer.parseInt(tok[0]) : 7;
-                int dist = tok.length >= 2 ? Integer.parseInt(tok[1]) : 300;
-                int d = Math.max(0, Math.min(dist * 10, 0xFFFF)); // same scaling as NWD requestNaviSetting
-                p = new byte[]{(byte) icon, 0, (byte) ((d >> 8) & 255), (byte) (d & 255), 1, 0, 0, 0};
-            }
-        } catch (Throwable t) {
-            p = null;
-        }
-        sNavTestPayload = p;
-        log("NAV_TEST", p == null ? "invalid file content '" + txt + "'" : "payload 9C " + hex(p) + " (from '" + txt + "')");
-        return p;
-    }
-
     // RX dedup keyed by "cmd:sub" (bytes 1 and 3 of 2E cmd len data chk). A single "last frame" key was
     // defeated by interleaved periodic frames (2E 22 / 2E 23 every ~100 ms, 2E 33 0F/12/17), which made every
     // frame hit the synchronous FileWriter. Now each frame kind is logged only when its content changes.
@@ -333,6 +263,217 @@ public class CanMonitorLogger {
             sRxRepeat.put(key, Integer.valueOf(0));
         }
         log("RX", h + (rep > 0 ? " (prev x" + (rep + 1) + ")" : ""));
+    }
+
+    /**
+     * Test screen ("CAN Teste" launcher icon): sends raw RAISE frames to the CAN box through the CanManager handler
+     * (CanSourceManager.MSG_RAW_TX) and shows the tail of can_monitor.log. Each press logs "TEST" + "TX_FYT 2E ..."
+     * so it is always visible whether the frame left the head unit. Same process as the CAN service (no IPC).
+     * Lives in classes2.dex as an inner class so the build pipeline (prefix CanMonitorLogger$) picks it up.
+     */
+    public static class TestActivity extends android.app.Activity {
+        private static final String[][] PRESETS = {
+                {"Nav: direita 300 m", "9C 07 00 0B B8 01 00 00 00"},
+                {"Nav: esquerda 300 m", "9C 03 00 0B B8 01 00 00 00"},
+                {"Nav: reto 1 km", "9C 01 00 27 10 01 00 00 00"},
+                {"Nav: retorno 50 m", "9C 08 00 01 F4 01 00 00 00"},
+                {"Nav: limpar", "9C 00 00 00 00 00 00 00 00"},
+                {"Fonte: Radio", "C0 01 01"},
+                {"Fonte: BT 0B 30", "C0 0B 30"},
+                {"Fonte: BT 0B 13 (FYT)", "C0 0B 13"},
+                {"Fonte: USB", "C0 08 13"},
+                {"Fonte: AUX", "C0 07 30"},
+                {"Fonte: desligada", "C0 00 00"},
+                {"Pedir dados 90 16", "90 02 16 00"},
+                {"Pedir dados 90 71", "90 02 71 00"},
+        };
+        private final android.os.Handler mUi = new android.os.Handler();
+        private android.widget.EditText mInput;
+        private android.widget.TextView mStatus;
+        private android.widget.TextView mLog;
+        private android.widget.CheckBox mRepeat;
+        private String mLastSent = null;
+        private boolean mResumed = false;
+
+        private final Runnable mTick = new Runnable() {
+            public void run() {
+                if (!mResumed) {
+                    return;
+                }
+                if (mRepeat != null && mRepeat.isChecked() && mLastSent != null) {
+                    send(mLastSent, false);
+                }
+                refreshLog();
+                mUi.postDelayed(this, 1000L);
+            }
+        };
+
+        @Override
+        protected void onCreate(android.os.Bundle b) {
+            super.onCreate(b);
+            init(this);
+            float dp = getResources().getDisplayMetrics().density;
+            int pad = (int) (8 * dp);
+            android.widget.LinearLayout root = new android.widget.LinearLayout(this);
+            root.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+            root.setPadding(pad, pad, pad, pad);
+            root.setBackgroundColor(0xFF101010);
+
+            // Left: buttons
+            android.widget.ScrollView leftScroll = new android.widget.ScrollView(this);
+            android.widget.LinearLayout left = new android.widget.LinearLayout(this);
+            left.setOrientation(android.widget.LinearLayout.VERTICAL);
+            leftScroll.addView(left);
+            root.addView(leftScroll, new android.widget.LinearLayout.LayoutParams(0, -1, 1f));
+
+            mStatus = text(14, 0xFFFFFF00);
+            left.addView(mStatus);
+            android.widget.TextView hint = text(12, 0xFFAAAAAA);
+            hint.setText("Frame em hex: CMD seguido dos dados (o app adiciona 2E, tamanho e checksum). Ex.: 9C 07 00 0B B8 01 00 00 00");
+            left.addView(hint);
+            mInput = new android.widget.EditText(this);
+            mInput.setSingleLine(true);
+            mInput.setTextColor(0xFFFFFFFF);
+            mInput.setText("9C 07 00 0B B8 01 00 00 00");
+            left.addView(mInput);
+            android.widget.LinearLayout row = new android.widget.LinearLayout(this);
+            row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+            android.widget.Button sendBtn = new android.widget.Button(this);
+            sendBtn.setText("Enviar");
+            sendBtn.setOnClickListener(new android.view.View.OnClickListener() {
+                public void onClick(android.view.View v) {
+                    send(mInput.getText().toString(), true);
+                }
+            });
+            row.addView(sendBtn);
+            mRepeat = new android.widget.CheckBox(this);
+            mRepeat.setText("Repetir a cada 1 s");
+            mRepeat.setTextColor(0xFFFFFFFF);
+            row.addView(mRepeat);
+            left.addView(row);
+
+            for (final String[] p : PRESETS) {
+                android.widget.Button btn = new android.widget.Button(this);
+                btn.setAllCaps(false);
+                btn.setText(p[0] + "   [" + p[1] + "]");
+                btn.setOnClickListener(new android.view.View.OnClickListener() {
+                    public void onClick(android.view.View v) {
+                        mInput.setText(p[1]);
+                        send(p[1], true);
+                    }
+                });
+                left.addView(btn);
+            }
+
+            // Right: log tail
+            android.widget.ScrollView rightScroll = new android.widget.ScrollView(this);
+            mLog = text(11, 0xFF80FF80);
+            mLog.setTypeface(android.graphics.Typeface.MONOSPACE);
+            rightScroll.addView(mLog);
+            android.widget.LinearLayout.LayoutParams rp = new android.widget.LinearLayout.LayoutParams(0, -1, 1.3f);
+            rp.leftMargin = pad;
+            root.addView(rightScroll, rp);
+
+            setContentView(root);
+            updateStatus(null);
+        }
+
+        private android.widget.TextView text(int sp, int color) {
+            android.widget.TextView t = new android.widget.TextView(this);
+            t.setTextSize(sp);
+            t.setTextColor(color);
+            return t;
+        }
+
+        private void updateStatus(String extra) {
+            boolean ok = CanSourceManager.sPowerHandler != null;
+            mStatus.setText((ok ? "Servico CAN: conectado" : "Servico CAN: NAO conectado (frames nao saem)")
+                    + (extra != null ? "\n" + extra : ""));
+        }
+
+        private void send(String txt, boolean fromUser) {
+            byte[] all;
+            try {
+                String[] tok = txt.trim().split("[\\s,]+");
+                if (tok.length < 1 || tok[0].isEmpty() || tok.length > 33) {
+                    throw new IllegalArgumentException();
+                }
+                all = new byte[tok.length];
+                for (int i = 0; i < tok.length; i++) {
+                    all[i] = (byte) Integer.parseInt(tok[i].replace("0x", "").replace("0X", ""), 16);
+                }
+            } catch (Throwable t) {
+                updateStatus("Hex invalido: '" + txt + "'");
+                return;
+            }
+            byte[] data = new byte[all.length - 1];
+            System.arraycopy(all, 1, data, 0, data.length);
+            android.os.Handler h = CanSourceManager.sPowerHandler;
+            if (fromUser) {
+                log("TEST", "press cmd=" + hex(new byte[]{all[0]}) + " data=" + hex(data) + (h == null ? " (NO HANDLER)" : ""));
+            }
+            if (h == null) {
+                updateStatus("Nao enviado: servico CAN nao conectado");
+                return;
+            }
+            h.obtainMessage(CanSourceManager.MSG_RAW_TX, all[0] & 255, 0, data).sendToTarget();
+            mLastSent = txt;
+            if (fromUser) {
+                updateStatus("Enviado: " + hex(all));
+            }
+        }
+
+        private void refreshLog() {
+            if (sLogFile == null || !sLogFile.exists()) {
+                mLog.setText("(sem log)");
+                return;
+            }
+            java.io.RandomAccessFile raf = null;
+            try {
+                raf = new java.io.RandomAccessFile(sLogFile, "r");
+                long len = raf.length();
+                int n = (int) Math.min(len, 6000L);
+                byte[] buf = new byte[n];
+                raf.seek(len - n);
+                raf.readFully(buf);
+                String s = new String(buf, "UTF-8");
+                int nl = s.indexOf('\n');
+                if (len > n && nl >= 0) {
+                    s = s.substring(nl + 1);
+                }
+                String[] lines = s.split("\n");
+                StringBuilder sb = new StringBuilder();
+                for (int i = lines.length - 1; i >= 0 && i >= lines.length - 60; i--) {
+                    sb.append(lines[i]).append('\n'); // newest first
+                }
+                mLog.setText(sb.toString());
+            } catch (Throwable t) {
+                mLog.setText("(erro lendo log: " + t + ")");
+            } finally {
+                if (raf != null) {
+                    try {
+                        raf.close();
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        }
+
+        @Override
+        protected void onResume() {
+            super.onResume();
+            mResumed = true;
+            updateStatus(null);
+            mUi.removeCallbacks(mTick);
+            mUi.post(mTick);
+        }
+
+        @Override
+        protected void onPause() {
+            mResumed = false;
+            mUi.removeCallbacks(mTick);
+            super.onPause();
+        }
     }
 
     public static String hex(byte[] data) {

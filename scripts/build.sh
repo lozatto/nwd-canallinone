@@ -67,6 +67,22 @@ else:
     txt = txt[:m.start()] + line + txt[m.start():]
     open(p, 'wb').write(txt.encode('utf-8'))
     print('manifest: injected ' + perm)
+
+# Test screen (CanMonitorLogger$TestActivity) with its own launcher icon "CAN Teste": sends raw frames on demand.
+txt = open(p, 'rb').read().decode('utf-8')
+act = 'com.nwd.can.service.impl.manager.nwd.CanMonitorLogger$TestActivity'
+if act in txt:
+    print('manifest: test activity already present')
+else:
+    entry = ('<activity android:exported="true" android:label="CAN Teste" android:icon="@drawable/ic_can" '
+             'android:launchMode="singleTask" android:taskAffinity="com.nwd.can.setting.test" '
+             'android:screenOrientation="landscape" android:theme="@android:style/Theme.Holo.NoActionBar" '
+             'android:name="' + act + '"><intent-filter><action android:name="android.intent.action.MAIN"/>'
+             '<category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity>')
+    i = txt.index('</application>')
+    txt = txt[:i] + entry + txt[i:]
+    open(p, 'wb').write(txt.encode('utf-8'))
+    print('manifest: injected test activity')
 PY
 java -jar "$APKTOOL" b "$T/work" -o "$T/unsigned.apk" >/dev/null
 "$BT/zipalign" -f -p 4 "$T/unsigned.apk" "$T/aligned.apk"

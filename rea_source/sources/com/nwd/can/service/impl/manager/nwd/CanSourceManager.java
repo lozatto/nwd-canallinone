@@ -611,6 +611,8 @@ public class CanSourceManager implements ISourceManager {
      * honda.raise for the FYT "81 01 [acc]" frames. A Handler (not an interface) keeps classes.dex under 64K refs.
      */
     public static final int MSG_FYT_ACC = 0x7A01;
+    /** Raw frame from the test screen: Message(MSG_RAW_TX, arg1 = cmd, obj = byte[] data) to sPowerHandler. */
+    public static final int MSG_RAW_TX = 0x7A02;
     public static volatile android.os.Handler sPowerHandler = null;
 
     /** BT call ringing/dialing/talking: automatic source takeovers (media session, radio) must wait for the call end. */
