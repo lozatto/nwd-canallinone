@@ -610,6 +610,21 @@ public class CanProtocalUtil extends AbsCanProtocalUtil {
         CanMonitorLogger.log("TX_BT", "rawState=" + btState + " status=" + status + " bytes=" + CanMonitorLogger.hex(generateNullProtocal));
     }
 
+    /**
+     * EXPERIMENT (can_bt_nodev.on): same 0xC3 6-byte frame as requestBtStatusSetting, with an explicit status byte.
+     * Stock only uses 1 (ringing), 2 (dialing), 3 (talking) and 4 (idle, also used for "disconnected"); the value that
+     * makes the i-MID show its native "no phone connected" screen is NOT known. Only ever sent on the phone screen.
+     */
+    public static final void requestBtStatusRaw(UartCommunication uartCommunication, AbsCanProtocal absCanProtocal, byte status) {
+        if (uartCommunication == null || absCanProtocal == null) {
+            return;
+        }
+        byte[] generateNullProtocal = absCanProtocal.generateNullProtocal(6, (byte) -61);
+        generateNullProtocal[absCanProtocal.getProtocalStartOffset()] = status;
+        AbsCanProtocalUtil.addCheckSumAndWriteData2Uart4CanBox(uartCommunication, absCanProtocal, generateNullProtocal);
+        CanMonitorLogger.log("TX_BT", "NODEV-EXPERIMENT status=" + (status & 255) + " bytes=" + CanMonitorLogger.hex(generateNullProtocal));
+    }
+
     public static final void requestBtTimeSetting(UartCommunication uartCommunication, AbsCanProtocal absCanProtocal, int i, int i2, int i3) {
         if (uartCommunication == null || absCanProtocal == null) {
             return;

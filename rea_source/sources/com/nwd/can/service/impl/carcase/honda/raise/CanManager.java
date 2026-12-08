@@ -424,7 +424,9 @@ public class CanManager extends AbsCanManager<ICanManager4UiCallback> implements
                 }
                 return;
             }
-            if (title.isEmpty() && album.isEmpty() && artist.isEmpty()) {
+            if (title.isEmpty() && album.isEmpty() && artist.isEmpty() && this.mediaName.isEmpty()) {
+                // Nothing on the i-MID to clear. (All-empty with text on screen = music app closed: send the blank
+                // CB 2/3/4/5 sequence so USB shows no data; the next real track then never matches the dedup key.)
                 return;
             }
             this.mediaName = curKey;
@@ -521,6 +523,17 @@ public class CanManager extends AbsCanManager<ICanManager4UiCallback> implements
                     CanProtocalUtil.requestSourceSetting(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), (byte) 5, (byte) 64);
                 } else {
                     CanProtocalUtil.requestSourceSetting(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), (byte) 5);
+                }
+                // Phone screen opened without a call (NWD BT app, wake): tell the box the BT state once (C3, idle or
+                // the can_bt_nodev experiment when no phone is connected). During a call the caller branch does it.
+                if (!CanManager.this.isCallActive()) {
+                    try {
+                        CanSourceManager sm = CanSourceManager.getInstance(CanManager.this.mContext);
+                        if (sm != null && sm.mBtInfo != null) {
+                            onCanSourceChange(-125, sm.mBtInfo);
+                        }
+                    } catch (Throwable ignored) {
+                    }
                 }
                 return;
             }
@@ -653,7 +666,12 @@ public class CanManager extends AbsCanManager<ICanManager4UiCallback> implements
                     if (CanManager.this.mLastSrc == -125 && !idleKey.equals(CanManager.this.mCallTxKey)) {
                         CanManager.this.mCallTxKey = idleKey;
                         try {
-                            CanProtocalUtil.requestBtStatusSetting(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), btInfo);
+                            int nodev = b == 0 ? CanManager.this.btNoDeviceStatus() : -1;
+                            if (nodev >= 0) {
+                                CanProtocalUtil.requestBtStatusRaw(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), (byte) nodev);
+                            } else {
+                                CanProtocalUtil.requestBtStatusSetting(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), btInfo);
+                            }
                         } catch (Exception ignored) {
                         }
                     }
@@ -895,6 +913,38 @@ public class CanManager extends AbsCanManager<ICanManager4UiCallback> implements
             return s >= 2 && s <= 4;
         } catch (Throwable t) {
             return false;
+        }
+    }
+
+    /**
+     * EXPERIMENT, OFF by default: "no phone connected" screen. Create Download/can_bt_nodev.on containing the C3 status
+     * byte to try (decimal, e.g. "0" or "5"; empty file = 0). Used only when BT is disconnected (state 0) AND the i-MID
+     * is on the phone screen (C0 05 40), where C3 is already accepted. Never in BT Audio mode. Returns -1 when off.
+     */
+    int btNoDeviceStatus() {
+        try {
+            File dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+            File f = dir != null ? new File(dir, "can_bt_nodev.on") : null;
+            if (f == null || !f.exists()) {
+                return -1;
+            }
+            int v = 0;
+            if (f.length() > 0 && f.length() < 32) {
+                java.io.FileInputStream in = new java.io.FileInputStream(f);
+                try {
+                    byte[] buf = new byte[(int) f.length()];
+                    int n = in.read(buf);
+                    String txt = n > 0 ? new String(buf, 0, n, "US-ASCII").trim() : "";
+                    if (!txt.isEmpty()) {
+                        v = Integer.parseInt(txt);
+                    }
+                } finally {
+                    in.close();
+                }
+            }
+            return (v >= 0 && v <= 255) ? v : -1;
+        } catch (Throwable t) {
+            return -1;
         }
     }
 

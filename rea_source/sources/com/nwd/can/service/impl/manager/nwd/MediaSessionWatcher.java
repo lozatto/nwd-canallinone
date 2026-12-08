@@ -189,6 +189,24 @@ public class MediaSessionWatcher {
         }
         this.mCallbacks.clear();
 
+        // The app whose text is on the i-MID is no longer an active session (closed / swiped away).
+        MediaController prevActive = this.mActiveController;
+        if (prevActive != null) {
+            boolean stillThere = false;
+            if (controllers != null) {
+                for (MediaController c : controllers) {
+                    if (c != null && prevActive.getPackageName() != null && prevActive.getPackageName().equals(c.getPackageName())) {
+                        stillThere = true;
+                        break;
+                    }
+                }
+            }
+            if (!stillThere) {
+                this.mActiveController = null;
+                scheduleAppGone(prevActive.getPackageName(), "session-removed");
+            }
+        }
+
         if (controllers == null || controllers.isEmpty()) {
             this.mActiveController = null;
             return;
@@ -230,9 +248,27 @@ public class MediaSessionWatcher {
                 public void onPlaybackStateChanged(PlaybackState state) {
                     try {
                         if (state != null && state.getState() == PlaybackState.STATE_PLAYING) {
+                            cancelAppGone();
                             mActiveController = controller;
                             processMetadata(controller, controller.getMetadata());
                             scheduleProgressTick();
+                        } else if (state != null && controller == mActiveController
+                                && (state.getState() == PlaybackState.STATE_STOPPED
+                                    || state.getState() == PlaybackState.STATE_NONE
+                                    || state.getState() == PlaybackState.STATE_ERROR)) {
+                            // PAUSED keeps the text; STOPPED/NONE/ERROR for 3 s = the app was closed.
+                            scheduleAppGone(controller.getPackageName(), "state-" + state.getState());
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+
+                @Override
+                public void onSessionDestroyed() {
+                    try {
+                        if (controller == mActiveController) {
+                            mActiveController = null;
+                            scheduleAppGone(controller.getPackageName(), "session-destroyed");
                         }
                     } catch (Throwable ignored) {
                     }
@@ -250,6 +286,84 @@ public class MediaSessionWatcher {
             } catch (Exception e) {
                 ALog.print("MediaSessionWatcher register cb error: " + e.getMessage());
             }
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------------------
+    // Music app closed -> i-MID shows USB with no data (CB 2/3/4/5 blank), and the dedup state is forgotten so the
+    // first song after the app comes back is sent (before, the same track was dropped as "dedup-track" until the
+    // user skipped to the next one).
+    // ---------------------------------------------------------------------------------------------------------
+    private static final long APP_GONE_DEBOUNCE_MS = 3000L;
+    private String mGonePkg = null;
+    private String mGoneWhy = "";
+    private final Runnable mAppGoneRunnable = new Runnable() {
+        @Override
+        public void run() {
+            onMediaAppGone(mGonePkg, mGoneWhy);
+        }
+    };
+
+    private void scheduleAppGone(String pkg, String why) {
+        if (pkg == null || isIgnoredPackage(pkg) || CanSourceManager.isTunerPackage(pkg)) {
+            return;
+        }
+        this.mGonePkg = pkg;
+        this.mGoneWhy = why;
+        this.mMainHandler.removeCallbacks(this.mAppGoneRunnable);
+        this.mMainHandler.postDelayed(this.mAppGoneRunnable, APP_GONE_DEBOUNCE_MS);
+    }
+
+    private void cancelAppGone() {
+        this.mMainHandler.removeCallbacks(this.mAppGoneRunnable);
+    }
+
+    private synchronized void onMediaAppGone(String pkg, String why) {
+        try {
+            if (pkg == null) {
+                return;
+            }
+            // Something is playing again (same or another app): nothing to clear.
+            MediaController cur = this.mActiveController;
+            if (cur != null) {
+                PlaybackState st = cur.getPlaybackState();
+                if (st != null && st.getState() == PlaybackState.STATE_PLAYING) {
+                    return;
+                }
+            }
+            String norm = normalizePkg(pkg);
+            boolean wasOnScreen = norm.equals(this.mFixPkg);
+            resetLastTrack();
+            this.mMainHandler.removeCallbacks(this.mProgressTicker);
+            if (cur != null && pkg.equals(cur.getPackageName())) {
+                this.mActiveController = null;
+            }
+            CanSourceManager sm = CanSourceManager.getInstance(this.mContext);
+            if (!wasOnScreen || sm == null || sm.mPowerState == 0 || sm.mSourceId != -128 || !sm.mMediaFromSession
+                    || sm.isCallActive() || sm.mSourceChangeListener == null) {
+                CanMonitorLogger.log("MEDIA_STATE", "seq=0 app-gone pkg=" + pkg + " why=" + why + " dedup-reset (no blank: onScreen="
+                        + wasOnScreen + " src=" + (sm != null ? sm.mSourceId : 0) + ")");
+                return;
+            }
+            MediaInfo mi = sm.mMediaInfo;
+            if (mi == null) {
+                return;
+            }
+            mi.setMediaName("");
+            mi.setMediaArtist("");
+            mi.setMediaAlbum("");
+            mi.setDuration(0L);
+            mi.setCurPosition(0L);
+            CanMonitorLogger.log("MEDIA_STATE", "seq=0 app-gone pkg=" + pkg + " why=" + why + " -> USB no data (blank ID3)");
+            CanMonitorLogger.sSeqFresh = false;
+            for (ISourceManager.ICanSourceChangeListener listener : new ArrayList<>(sm.mSourceChangeListener)) {
+                try {
+                    listener.onCanSourceChange(-128, mi);
+                } catch (Exception ignored) {
+                }
+            }
+        } catch (Throwable t) {
+            CanMonitorLogger.log("MEDIA_FILTER", "seq=0 ch=app-gone reason=exception:" + t.getClass().getSimpleName());
         }
     }
 
@@ -526,6 +640,7 @@ public class MediaSessionWatcher {
             logFilter(seq, ch, safePkg, "no-listener");
             return;
         }
+        cancelAppGone();
         this.mLastTrack = key;
         this.mFixPkg = keyPkg;
         this.mFixTitle = safeTitle;
