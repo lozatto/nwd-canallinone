@@ -304,6 +304,20 @@ public class CanMonitorLogger {
         // BT phone 0x0A, AUX 0x0C, volume 0x20. Titles: E4 (UTF-16BE on Civic 12-15 H), E3 album, E2 artist (UTF-16LE).
         // Nav 94: 19 bytes, [9..10] distance hi/lo, [11] direction, [16] icon.
         private static final String[][] PRESETS_HIWORLD = {
+                // Civic 2012-2015 High (15) profile (honda_civic_crv/hiworld): init + radio text format probes.
+                // Stock sends E1 [band: FM1=1 FM2=2 FM3=3 AM1=4 AM2=5] + "PP FFF.F" with String.format (pt_BR -> comma).
+                {"Init 15: tipo carro", "2D 02 0B"},
+                {"Init 15: tela", "E1 86"},
+                {"Radio A: E1 01 '    98.1'", "E1 01 \"    98.1\""},
+                {"Radio B: E1 01 '    98,1' (virgula)", "E1 01 \"    98,1\""},
+                {"Radio C: E1 01 '01  98.1'", "E1 01 \"01  98.1\""},
+                {"Radio D: E1 01 '98.1'", "E1 01 \"98.1\""},
+                {"Radio E: E1 01 '  981'", "E1 01 \"  981\""},
+                {"Radio F: E1 01 '9810'", "E1 01 \"9810\""},
+                {"Banda E1 00 + 98.1", "E1 00 \"    98.1\""},
+                {"Banda E1 02 + 98.1", "E1 02 \"    98.1\""},
+                {"Banda E1 03 + 98.1", "E1 03 \"    98.1\""},
+                {"Data: CB 08/12/2026 19:30", "CB 00 13 1E 00 02 00 1A 0C 08 00"},
                 {"Fonte: Radio", "E1 01"},
                 {"Fonte: USB", "E1 0D"},
                 {"Fonte: BT musica", "E1 85"},
