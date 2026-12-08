@@ -111,7 +111,7 @@ public class CanManager extends AbsCanManager<ICanManager4UiCallback> implements
             } else if (i == 21) {
                 hiworldMode = (byte) 0x85; // BT Audio
             } else if (i == 4) {
-                // Radio: send band mode (FM1=0x01, FM2=0x02, FM3=0x03) before frequency text
+                // Radio: send band mode (FM1=0x01, FM2=0x02, FM3=0x03) + frequency text
                 com.nwd.can.service.impl.manager.nwd.CanSourceManager sm = com.nwd.can.service.impl.manager.nwd.CanSourceManager.getInstance(CanManager.this.mContext);
                 RadioInfo radioInfo = sm != null ? sm.mRadio : null;
                 if (radioInfo != null) {
@@ -120,6 +120,26 @@ public class CanManager extends AbsCanManager<ICanManager4UiCallback> implements
                     else if (bandType == 1) hiworldMode = 2;
                     else if (bandType == 2) hiworldMode = 3;
                     else hiworldMode = 1;
+                    int frequency = radioInfo.getFrequency();
+                    byte prefebNumber = radioInfo.getPrefebNumber();
+                    String format = prefebNumber == 0 ? "   " : String.format("%02d ", Byte.valueOf(prefebNumber));
+                    String freqText;
+                    if (hiworldMode <= 3) {
+                        String format2 = (frequency / 100) + "." + ((frequency % 100) / 10);
+                        freqText = format2.length() >= 5 ? format + format2 : format + " " + format2;
+                    } else {
+                        freqText = format + frequency;
+                    }
+                    // Pad to 12 chars for Hiworld E1 frame
+                    if (freqText.length() < 12) {
+                        freqText = String.format("%-12s", freqText);
+                    } else if (freqText.length() > 12) {
+                        freqText = freqText.substring(0, 12);
+                    }
+                    CanProtocalUtil.requestSourceInfoAndString(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), hiworldMode, freqText);
+                } else {
+                    // No frequency known yet, just send band mode
+                    hiworldMode = 1; // default FM1
                     CanProtocalUtil.requestSourceInfoAndString(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), hiworldMode, "");
                 }
                 sendMode = false; // already sent above
@@ -144,6 +164,11 @@ public class CanManager extends AbsCanManager<ICanManager4UiCallback> implements
             String outline35;
             if (i == -128 || i == -127) {
                 // Music apps (MediaSessionWatcher) / USB: deduplicated E1 0D line + one-shot ID3, see CanMonitorLogger.hwMedia.
+                com.nwd.can.service.impl.manager.nwd.CanMonitorLogger.hwMedia(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), i, absMediaInfo);
+                return;
+            }
+            if (i == 21 || i == -125) {
+                // BT Music: use hwMedia pipeline (E1 85 + ID3)
                 com.nwd.can.service.impl.manager.nwd.CanMonitorLogger.hwMedia(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), i, absMediaInfo);
                 return;
             }
@@ -173,13 +198,19 @@ public class CanManager extends AbsCanManager<ICanManager4UiCallback> implements
                     } else {
                         outline35 = format + frequency;
                     }
+                    // Pad to 12 chars for Hiworld E1 frame
+                    if (outline35.length() < 12) {
+                        outline35 = String.format("%-12s", outline35);
+                    } else if (outline35.length() > 12) {
+                        outline35 = outline35.substring(0, 12);
+                    }
                     CanProtocalUtil.requestSourceInfoAndString(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), b, outline35);
                     return;
                 }
                 return;
             }
             if (absMediaInfo instanceof BtInfo) {
-                CanProtocalUtil.requestSourceInfoAndString(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), (byte) 10, "");
+                CanProtocalUtil.requestSourceInfoAndString(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), (byte) 0x0A, "");
                 BtInfo btInfo = (BtInfo) absMediaInfo;
                 if (btInfo != null) {
                     byte b2 = btInfo.getmBtState();
