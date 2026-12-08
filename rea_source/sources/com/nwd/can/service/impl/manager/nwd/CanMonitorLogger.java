@@ -151,7 +151,7 @@ public class CanMonitorLogger {
     private static final String FLAG_FYT_OFF = "can_fyt.off";
     private static final String FLAG_FYT_BTA_OFF = "can_fyt_bta.off";
     private static final String FLAG_FYT_C3_OFF = "can_fyt_c3.off";
-    private static final String FLAG_FYT_ACC_OFF = "can_fyt_acc.off";
+    private static final String FLAG_FYT_ACC_ON = "can_fyt_acc.on";
     private static final String FLAG_FYT_REQ_OFF = "can_fyt_req.off";
     private static final String FLAG_FYT_RADIO_OFF = "can_fyt_radio.off";
     private static final String FLAG_FYT_CLOCK_ON = "can_fyt_clock.on";
@@ -159,7 +159,7 @@ public class CanMonitorLogger {
     private static boolean sFytAll = true;
     private static boolean sFytBta = true;
     private static boolean sFytC3 = true;
-    private static boolean sFytAcc = true;
+    private static boolean sFytAcc = false;
     private static boolean sFytReq = true;
     private static boolean sFytRadio = true;
     private static boolean sFytClock = false;
@@ -185,7 +185,7 @@ public class CanMonitorLogger {
         sFytAll = !downloadFileExists(FLAG_FYT_OFF);
         sFytBta = sFytAll && !downloadFileExists(FLAG_FYT_BTA_OFF);
         sFytC3 = sFytAll && !downloadFileExists(FLAG_FYT_C3_OFF);
-        sFytAcc = sFytAll && !downloadFileExists(FLAG_FYT_ACC_OFF);
+        sFytAcc = sFytAll && downloadFileExists(FLAG_FYT_ACC_ON);
         sFytReq = sFytAll && !downloadFileExists(FLAG_FYT_REQ_OFF);
         sFytRadio = sFytAll && !downloadFileExists(FLAG_FYT_RADIO_OFF);
         sFytClock = sFytAll && downloadFileExists(FLAG_FYT_CLOCK_ON);
@@ -195,7 +195,7 @@ public class CanMonitorLogger {
     public static final int FYT_BTA = 1;    // ON  (kill can_fyt_bta.off): BT Music C0 0B 13 instead of 0B 30
     public static final int FYT_C3 = 2;     // ON  (kill can_fyt_c3.off): USB C3 06 [total lo][total hi][track..][min][sec]
     public static final int FYT_VOLUME = 3; // OFF (opt-in can_fyt_volume.on): C4 01 [vol 0..36 | 0x80 muted]
-    public static final int FYT_ACC = 4;    // ON  (kill can_fyt_acc.off): 4x (81 01 [acc] + 90 02 30 00) per power change
+    public static final int FYT_ACC = 4;    // OFF (opt-in can_fyt_acc.on): 4x (81 01 [acc] + 90 02 30 00) per power change; broke i-MID audio-off/restore on power key
     public static final int FYT_REQ = 5;    // ON  (kill can_fyt_req.off): 90 02 16 00 + 90 02 71 00 on box connect
     public static final int FYT_RADIO = 6;  // ON  (kill can_fyt_radio.off): C2 FM3 = 0, preset folded into 1..6
     public static final int FYT_CLOCK = 10; // OFF (opt-in can_fyt_clock.on): also C8 04 00 [12h] hh mm after C6 50
