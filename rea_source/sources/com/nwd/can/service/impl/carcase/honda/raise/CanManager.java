@@ -156,12 +156,6 @@ public class CanManager extends AbsCanManager<ICanManager4UiCallback> implements
                         CanManager.this.mId3State = ID3_ABORTED;
                     }
                     break;
-                case CanSourceManager.MSG_RAW_TX:
-                    // Test screen (CanMonitorLogger$TestActivity): arg1 = cmd, obj = data bytes. Logged as TX_FYT.
-                    if (message.obj instanceof byte[]) {
-                        CanProtocalUtil.requestRawFrame(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), (byte) message.arg1, (byte[]) message.obj);
-                    }
-                    break;
                 case CanSourceManager.MSG_FYT_ACC:
                     // FYT #4 (com.syu.ms j0/j3$d/$e): on every ACC change, 4x "81 01 [acc]" + "90 02 30 00".
                     // arg1 = power state, arg2 = repetitions already sent (0 = new power change from CanSourceManager).
@@ -1868,7 +1862,7 @@ public class CanManager extends AbsCanManager<ICanManager4UiCallback> implements
         if (bArr == null) {
             return;
         }
-        CanMonitorLogger.rx(bArr);
+        CanMonitorLogger.frame("RX", bArr);
         if (getCanProtocal() != null) {
             try {
                 CanProtocalUtil.receive(getCanProtocal(), bArr, this.canProtocalCallback, this.mCarVersionKey);

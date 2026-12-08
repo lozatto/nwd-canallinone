@@ -238,62 +238,101 @@ public class CanMonitorLogger {
         return sNoHijackOn;
     }
 
-    // RX dedup keyed by "cmd:sub" (bytes 1 and 3 of 2E cmd len data chk). A single "last frame" key was
-    // defeated by interleaved periodic frames (2E 22 / 2E 23 every ~100 ms, 2E 33 0F/12/17), which made every
-    // frame hit the synchronous FileWriter. Now each frame kind is logged only when its content changes.
-    private static final java.util.HashMap<String, String> sRxLast = new java.util.HashMap<String, String>();
-    private static final java.util.HashMap<String, Integer> sRxRepeat = new java.util.HashMap<String, Integer>();
+    // Frame log dedup keyed by "tag:cmd:sub". A single "last frame" key was defeated by interleaved periodic
+    // frames (Raise 2E 22 / 2E 23 every ~100 ms), which made every frame hit the synchronous FileWriter. Each frame
+    // kind is logged only when its content changes, with the number of identical repeats skipped.
+    //   Raise   : 2E cmd len data.. chk        -> cmd = [1], sub = [3]
+    //   Hiworld : 5A A5 len cmd data.. chk     -> cmd = [3], sub = [4]
+    private static final java.util.HashMap<String, String> sFrameLast = new java.util.HashMap<String, String>();
+    private static final java.util.HashMap<String, Integer> sFrameRepeat = new java.util.HashMap<String, Integer>();
 
-    public static void rx(byte[] data) {
+    public static void frame(String tag, byte[] data) {
         if (data == null) {
             return;
         }
-        String key = (data.length > 1 ? (data[1] & 255) : -1) + ":" + (data.length > 3 ? (data[3] & 255) : -1);
+        int c = 1;
+        int s = 3;
+        if (data.length > 1 && data[0] == 90 && data[1] == -91) {
+            c = 3;
+            s = 4;
+        }
+        String key = tag + ":" + (data.length > c ? (data[c] & 255) : -1) + ":" + (data.length > s ? (data[s] & 255) : -1);
         String h = hex(data);
         int rep;
-        synchronized (sRxLast) {
-            if (h.equals(sRxLast.get(key))) {
-                Integer r = sRxRepeat.get(key);
-                sRxRepeat.put(key, Integer.valueOf(r == null ? 1 : r.intValue() + 1));
+        synchronized (sFrameLast) {
+            if (h.equals(sFrameLast.get(key))) {
+                Integer r = sFrameRepeat.get(key);
+                sFrameRepeat.put(key, Integer.valueOf(r == null ? 1 : r.intValue() + 1));
                 return;
             }
-            Integer r = sRxRepeat.get(key);
+            Integer r = sFrameRepeat.get(key);
             rep = r == null ? 0 : r.intValue();
-            sRxLast.put(key, h);
-            sRxRepeat.put(key, Integer.valueOf(0));
+            sFrameLast.put(key, h);
+            sFrameRepeat.put(key, Integer.valueOf(0));
         }
-        log("RX", h + (rep > 0 ? " (prev x" + (rep + 1) + ")" : ""));
+        log(tag, h + (rep > 0 ? " (prev x" + (rep + 1) + ")" : ""));
     }
 
     /**
-     * Test screen ("CAN Teste" launcher icon): sends raw RAISE frames to the CAN box through the CanManager handler
-     * (CanSourceManager.MSG_RAW_TX) and shows the tail of can_monitor.log. Each press logs "TEST" + "TX_FYT 2E ..."
-     * so it is always visible whether the frame left the head unit. Same process as the CAN service (no IPC).
+     * Test screen ("CAN Teste" launcher icon): sends raw frames to the CAN box through the ACTIVE car profile
+     * (AbsCanFactory.mCanManager: its protocol builds the header/length/checksum, its UART writes), so it works with
+     * Raise (2E) and Hiworld (5A A5) boxes alike, and shows the tail of can_monitor.log. Input: CMD then data bytes in
+     * hex; text in double quotes is sent as ASCII. Every press logs "TEST sent <full frame>".
      * Lives in classes2.dex as an inner class so the build pipeline (prefix CanMonitorLogger$) picks it up.
      */
     public static class TestActivity extends android.app.Activity {
-        private static final String[][] PRESETS = {
-                {"Nav: direita 300 m", "9C 07 00 0B B8 01 00 00 00"},
-                {"Nav: esquerda 300 m", "9C 03 00 0B B8 01 00 00 00"},
-                {"Nav: reto 1 km", "9C 01 00 27 10 01 00 00 00"},
-                {"Nav: retorno 50 m", "9C 08 00 01 F4 01 00 00 00"},
-                {"Nav: limpar", "9C 00 00 00 00 00 00 00 00"},
+        // Raise RAISE_2E (honda/raise). C2 [band FM1=1 FM2=2 FM3=0/3 AM=16] [freq lo] [freq hi] [preset].
+        private static final String[][] PRESETS_RAISE = {
                 {"Fonte: Radio", "C0 01 01"},
                 {"Fonte: BT 0B 30", "C0 0B 30"},
                 {"Fonte: BT 0B 13 (FYT)", "C0 0B 13"},
                 {"Fonte: USB", "C0 08 13"},
                 {"Fonte: AUX", "C0 07 30"},
                 {"Fonte: desligada", "C0 00 00"},
+                {"Radio: FM1 98.1 sem preset", "C2 01 52 26 00"},
+                {"Radio: FM1 98.1 preset 1", "C2 01 52 26 01"},
+                {"Radio: FM2 101.1 preset 3", "C2 02 7E 27 03"},
+                {"Radio: AM 1000 kHz", "C2 10 E8 03 00"},
+                {"Volume NWD: 15", "C4 0F"},
+                {"Volume FYT: 15", "C4 01 0F"},
+                {"Volume FYT: mudo", "C4 01 80"},
+                {"Nav 9C: direita 300 m", "9C 07 00 0B B8 01 00 00 00"},
                 {"Pedir dados 90 16", "90 02 16 00"},
-                {"Pedir dados 90 71", "90 02 71 00"},
+        };
+        // Hiworld 5A A5 (honda/hiworld, stock NWD). E1 = i-MID text line: [mode] + 12 ASCII chars (padded).
+        // Modes from honda/hiworld CanManager: radio band+1 (FM1=1 FM2=2 FM3=3 AM=4), USB 0x0D, BT music 0x85,
+        // BT phone 0x0A, AUX 0x0C, volume 0x20. Titles: E4 (UTF-16BE on Civic 12-15 H), E3 album, E2 artist (UTF-16LE).
+        // Nav 94: 19 bytes, [9..10] distance hi/lo, [11] direction, [16] icon.
+        private static final String[][] PRESETS_HIWORLD = {
+                {"Fonte: Radio", "E1 01"},
+                {"Fonte: USB", "E1 0D"},
+                {"Fonte: BT musica", "E1 85"},
+                {"Fonte: BT telefone", "E1 0A"},
+                {"Fonte: AUX", "E1 0C"},
+                {"Fonte: desligada", "E1 00"},
+                {"Radio: FM1 98.1 preset 1", "E1 01 \"01  98.1\""},
+                {"Radio: FM2 101.1 preset 3", "E1 02 \"03 101.1\""},
+                {"Radio: FM3 89.9 preset 6", "E1 03 \"06  89.9\""},
+                {"Radio: AM 1000 preset 2", "E1 04 \"02 1000 \""},
+                {"Volume: 15", "E1 20 \"VOL 15\""},
+                {"Volume: 25", "E1 20 \"VOL 25\""},
+                {"USB: faixa 7", "E1 0D \"007 00  \""},
+                {"Titulo (UTF-16BE): TESTE", "E4 00 54 00 45 00 53 00 54 00 45"},
+                {"Artista (UTF-16LE): ABC", "E2 41 00 42 00 43 00"},
+                {"Nav 94: icone 1, 300 m", "94 00 00 00 00 00 00 00 00 00 01 2C 00 00 00 00 00 01 00 00"},
+                {"Nav 94: icone 3, 300 m", "94 00 00 00 00 00 00 00 00 00 01 2C 00 00 00 00 00 03 00 00"},
+                {"Nav 94: icone 7, 300 m", "94 00 00 00 00 00 00 00 00 00 01 2C 00 00 00 00 00 07 00 00"},
+                {"Nav 94: limpar", "94 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 09 00 00"},
         };
         private final android.os.Handler mUi = new android.os.Handler();
         private android.widget.EditText mInput;
         private android.widget.TextView mStatus;
         private android.widget.TextView mLog;
         private android.widget.CheckBox mRepeat;
+        private android.widget.LinearLayout mPresetBox;
         private String mLastSent = null;
         private boolean mResumed = false;
+        private int mShownProto = -1;
 
         private final Runnable mTick = new Runnable() {
             public void run() {
@@ -303,10 +342,31 @@ public class CanMonitorLogger {
                 if (mRepeat != null && mRepeat.isChecked() && mLastSent != null) {
                     send(mLastSent, false);
                 }
+                updateStatus(null);
                 refreshLog();
                 mUi.postDelayed(this, 1000L);
             }
         };
+
+        /** 0 = no profile/protocol, 1 = Raise 2E, 2 = Hiworld 5A A5, 3 = other. */
+        private static int proto() {
+            try {
+                com.nwd.can.service.abs.AbsCanManager m = com.nwd.can.service.abs.AbsCanFactory.mCanManager;
+                if (m == null || m.getCanProtocal() == null) {
+                    return 0;
+                }
+                byte[] f = m.getCanProtocal().generateNullProtocal(1, (byte) 0);
+                if (f[0] == 46) {
+                    return 1;
+                }
+                if (f.length > 1 && f[0] == 90 && f[1] == -91) {
+                    return 2;
+                }
+                return 3;
+            } catch (Throwable t) {
+                return 0;
+            }
+        }
 
         @Override
         protected void onCreate(android.os.Bundle b) {
@@ -319,7 +379,6 @@ public class CanMonitorLogger {
             root.setPadding(pad, pad, pad, pad);
             root.setBackgroundColor(0xFF101010);
 
-            // Left: buttons
             android.widget.ScrollView leftScroll = new android.widget.ScrollView(this);
             android.widget.LinearLayout left = new android.widget.LinearLayout(this);
             left.setOrientation(android.widget.LinearLayout.VERTICAL);
@@ -329,12 +388,12 @@ public class CanMonitorLogger {
             mStatus = text(14, 0xFFFFFF00);
             left.addView(mStatus);
             android.widget.TextView hint = text(12, 0xFFAAAAAA);
-            hint.setText("Frame em hex: CMD seguido dos dados (o app adiciona 2E, tamanho e checksum). Ex.: 9C 07 00 0B B8 01 00 00 00");
+            hint.setText("CMD e dados em hex; o app poe cabecalho, tamanho e checksum do protocolo ativo. "
+                    + "Texto entre aspas vira ASCII. Ex.: E1 01 \"01  98.1\"");
             left.addView(hint);
             mInput = new android.widget.EditText(this);
             mInput.setSingleLine(true);
             mInput.setTextColor(0xFFFFFFFF);
-            mInput.setText("9C 07 00 0B B8 01 00 00 00");
             left.addView(mInput);
             android.widget.LinearLayout row = new android.widget.LinearLayout(this);
             row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
@@ -351,21 +410,10 @@ public class CanMonitorLogger {
             mRepeat.setTextColor(0xFFFFFFFF);
             row.addView(mRepeat);
             left.addView(row);
+            mPresetBox = new android.widget.LinearLayout(this);
+            mPresetBox.setOrientation(android.widget.LinearLayout.VERTICAL);
+            left.addView(mPresetBox);
 
-            for (final String[] p : PRESETS) {
-                android.widget.Button btn = new android.widget.Button(this);
-                btn.setAllCaps(false);
-                btn.setText(p[0] + "   [" + p[1] + "]");
-                btn.setOnClickListener(new android.view.View.OnClickListener() {
-                    public void onClick(android.view.View v) {
-                        mInput.setText(p[1]);
-                        send(p[1], true);
-                    }
-                });
-                left.addView(btn);
-            }
-
-            // Right: log tail
             android.widget.ScrollView rightScroll = new android.widget.ScrollView(this);
             mLog = text(11, 0xFF80FF80);
             mLog.setTypeface(android.graphics.Typeface.MONOSPACE);
@@ -385,41 +433,118 @@ public class CanMonitorLogger {
             return t;
         }
 
+        private void fillPresets(int p) {
+            mShownProto = p;
+            mPresetBox.removeAllViews();
+            String[][] list = p == 1 ? PRESETS_RAISE : p == 2 ? PRESETS_HIWORLD : new String[0][];
+            if (list.length > 0 && mInput.getText().length() == 0) {
+                mInput.setText(list[0][1]);
+            }
+            for (final String[] e : list) {
+                android.widget.Button btn = new android.widget.Button(this);
+                btn.setAllCaps(false);
+                btn.setText(e[0] + "   [" + e[1] + "]");
+                btn.setOnClickListener(new android.view.View.OnClickListener() {
+                    public void onClick(android.view.View v) {
+                        mInput.setText(e[1]);
+                        send(e[1], true);
+                    }
+                });
+                mPresetBox.addView(btn);
+            }
+        }
+
+        private String mExtra = null;
+
         private void updateStatus(String extra) {
-            boolean ok = CanSourceManager.sPowerHandler != null;
-            mStatus.setText((ok ? "Servico CAN: conectado" : "Servico CAN: NAO conectado (frames nao saem)")
-                    + (extra != null ? "\n" + extra : ""));
+            if (extra != null) {
+                mExtra = extra;
+            }
+            int p = proto();
+            if (p != mShownProto) {
+                fillPresets(p);
+            }
+            com.nwd.can.service.abs.AbsCanManager m = com.nwd.can.service.abs.AbsCanFactory.mCanManager;
+            String cls = m == null ? "nenhum" : m.getClass().getName().replace("com.nwd.can.service.impl.carcase.", "");
+            String pn = p == 1 ? "Raise 2E" : p == 2 ? "Hiworld 5A A5" : p == 3 ? "outro" : "NAO conectado";
+            mStatus.setText("Perfil: " + cls + "\nProtocolo: " + pn + (mExtra != null ? "\n" + mExtra : ""));
+        }
+
+        /** Parses "CMD b1 b2 \"text\" ..." into {cmd, data...}. */
+        private static byte[] parse(String txt) {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            int i = 0;
+            int n = txt.length();
+            while (i < n) {
+                char ch = txt.charAt(i);
+                if (ch == '"') {
+                    int j = txt.indexOf('"', i + 1);
+                    if (j < 0) {
+                        throw new IllegalArgumentException("aspas");
+                    }
+                    for (int k = i + 1; k < j; k++) {
+                        out.write(txt.charAt(k) & 0x7F);
+                    }
+                    i = j + 1;
+                } else if (ch == ' ' || ch == ',' || ch == '\t') {
+                    i++;
+                } else {
+                    int j = i;
+                    while (j < n && " ,\t\"".indexOf(txt.charAt(j)) < 0) {
+                        j++;
+                    }
+                    String t = txt.substring(i, j).replace("0x", "").replace("0X", "");
+                    out.write(Integer.parseInt(t, 16) & 255);
+                    i = j;
+                }
+            }
+            byte[] r = out.toByteArray();
+            if (r.length < 1 || r.length > 64) {
+                throw new IllegalArgumentException("tamanho");
+            }
+            return r;
         }
 
         private void send(String txt, boolean fromUser) {
             byte[] all;
             try {
-                String[] tok = txt.trim().split("[\\s,]+");
-                if (tok.length < 1 || tok[0].isEmpty() || tok.length > 33) {
-                    throw new IllegalArgumentException();
-                }
-                all = new byte[tok.length];
-                for (int i = 0; i < tok.length; i++) {
-                    all[i] = (byte) Integer.parseInt(tok[i].replace("0x", "").replace("0X", ""), 16);
-                }
+                all = parse(txt.trim());
             } catch (Throwable t) {
-                updateStatus("Hex invalido: '" + txt + "'");
+                updateStatus("Entrada invalida: '" + txt + "'");
                 return;
             }
-            byte[] data = new byte[all.length - 1];
-            System.arraycopy(all, 1, data, 0, data.length);
-            android.os.Handler h = CanSourceManager.sPowerHandler;
-            if (fromUser) {
-                log("TEST", "press cmd=" + hex(new byte[]{all[0]}) + " data=" + hex(data) + (h == null ? " (NO HANDLER)" : ""));
-            }
-            if (h == null) {
-                updateStatus("Nao enviado: servico CAN nao conectado");
+            com.nwd.can.service.abs.AbsCanManager m = com.nwd.can.service.abs.AbsCanFactory.mCanManager;
+            com.nwd.can.service.abs.AbsCanProtocal pr = m != null ? m.getCanProtocal() : null;
+            if (pr == null || m.getUart4CanBox() == null) {
+                if (fromUser) {
+                    log("TEST", "NOT SENT (no active profile/uart): " + txt);
+                }
+                updateStatus("Nao enviado: nenhum perfil CAN ativo");
                 return;
             }
-            h.obtainMessage(CanSourceManager.MSG_RAW_TX, all[0] & 255, 0, data).sendToTarget();
+            int len = all.length - 1;
+            // Hiworld fixed-size frames, zero padded like stock NWD honda/hiworld: E1 text line = mode + 12 chars,
+            // E2/E3/E4 artist/album/title = 32 bytes, 94 navigation = 19 bytes, 98 media time = 16 bytes.
+            if (proto() == 2) {
+                int c = all[0] & 255;
+                int fixed = c == 0xE1 ? 13 : (c >= 0xE2 && c <= 0xE4) ? 32 : c == 0x94 ? 19 : c == 0x98 ? 16 : 0;
+                if (len < fixed) {
+                    len = fixed;
+                }
+            }
+            byte[] f = pr.generateNullProtocal(len, all[0]);
+            System.arraycopy(all, 1, f, pr.getProtocalStartOffset(), all.length - 1);
+            try {
+                com.nwd.can.service.abs.AbsCanProtocalUtil.addCheckSumAndWriteData2Uart4CanBox(m.getUart4CanBox(), pr, f);
+            } catch (Throwable t) {
+                log("TEST", "send error " + t);
+                updateStatus("Erro ao enviar: " + t);
+                return;
+            }
             mLastSent = txt;
             if (fromUser) {
-                updateStatus("Enviado: " + hex(all));
+                log("TEST", "sent " + hex(f) + "  (" + txt + ")");
+                updateStatus("Enviado: " + hex(f));
             }
         }
 

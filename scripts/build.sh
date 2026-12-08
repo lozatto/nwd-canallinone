@@ -27,14 +27,20 @@ mkdir -p "$T/classes" "$T/dex" dist "$(dirname "$OUT")"
 javac -J-Xss8m -Xlint:-options -source 1.8 -target 1.8 -encoding UTF-8 -bootclasspath "$ANDROID_JAR" \
   -classpath "stubs:rea_source/sources" -sourcepath "stubs:rea_source/sources" -d "$T/classes" \
   $S/manager/nwd/CanMonitorLogger.java $S/manager/nwd/CanSourceManager.java $S/manager/nwd/MediaSessionWatcher.java \
-  $S/carcase/honda/raise/CanProtocalUtil.java $S/carcase/honda/raise/CanManager.java
+  $S/carcase/honda/raise/CanProtocalUtil.java $S/carcase/honda/raise/CanManager.java \
+  rea_source/sources/com/nwd/can/service/abs/AbsCanProtocalUtil.java \
+  rea_source/sources/com/nwd/can/service/protocal/hiworld/HWCanProtocal5AA5.java
 
-# keep ONLY the 5 target classes (and their $ inner classes)
+# keep ONLY the target classes (and their $ inner classes)
 : > "$T/kept.txt"
 while IFS= read -r f; do
   b="$(basename "$f" .class)"
-  for k in CanMonitorLogger CanProtocalUtil CanManager CanSourceManager MediaSessionWatcher; do
-    if [ "$b" = "$k" ] || [[ "$b" == "$k\$"* ]]; then echo "$f" >> "$T/kept.txt"; fi
+  for k in CanMonitorLogger CanProtocalUtil CanManager CanSourceManager MediaSessionWatcher AbsCanProtocalUtil HWCanProtocal5AA5; do
+    if [ "$b" = "$k" ] || [[ "$b" == "$k\$"* ]]; then
+      # CanManager/CanProtocalUtil only from honda/raise (javac may also emit other profiles' classes via -sourcepath)
+      case "$k" in CanManager|CanProtocalUtil) [[ "$f" == */carcase/honda/raise/* ]] || continue;; esac
+      echo "$f" >> "$T/kept.txt"
+    fi
   done
 done < <(find "$T/classes" -name '*.class')
 "$BT/d8" --min-api 21 --output "$T/dex" $(cat "$T/kept.txt")
@@ -47,6 +53,11 @@ for n in CanManager CanProtocalUtil; do rm -f "$RD/$n.smali" "$RD/$n"\$*.smali; 
 for n in CanMonitorLogger CanSourceManager MediaSessionWatcher; do rm -f "$ND/$n.smali" "$ND/$n"\$*.smali; done
 cp -f "$T"/smali/smali/com/nwd/can/service/impl/carcase/honda/raise/* "$RD/"
 cp -f "$T"/smali/smali/com/nwd/can/service/impl/manager/nwd/* "$ND/"
+# Shared TX path (classes.dex) and Hiworld 5A A5 framing (classes2.dex): diagnostics for non-Raise boxes.
+AD="$T/work/smali/com/nwd/can/service/abs"; HD="$T/work/smali_classes2/com/nwd/can/service/protocal/hiworld"
+[ -f "$AD/AbsCanProtocalUtil.smali" ] && [ -f "$HD/HWCanProtocal5AA5.smali" ] || { echo "unexpected dex layout for AbsCanProtocalUtil/HWCanProtocal5AA5" >&2; exit 1; }
+cp -f "$T"/smali/smali/com/nwd/can/service/abs/AbsCanProtocalUtil.smali "$AD/"
+cp -f "$T"/smali/smali/com/nwd/can/service/protocal/hiworld/HWCanProtocal5AA5.smali "$HD/"
 
 # MediaSessionWatcher needs android.permission.MEDIA_CONTENT_CONTROL (getActiveSessions(null)). The stock manifest does
 # not declare it, so a freshly decoded work_apk/ would silently build an APK without it. Inject it when missing.
