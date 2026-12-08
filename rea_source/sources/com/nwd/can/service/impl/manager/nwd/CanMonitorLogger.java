@@ -146,6 +146,24 @@ public class CanMonitorLogger {
     private static long sFlagTs = -100000L;
     private static boolean sFixOn = true;
     private static boolean sNoHijackOn = false;
+    // ---- Behaviour ported from FYT com.syu.ms (RAISE Honda XP1 Civic/CR-V 2012-2014) ----
+    // Master kill switch: Download/can_fyt.off disables every FYT port below (back to stock NWD frames).
+    private static final String FLAG_FYT_OFF = "can_fyt.off";
+    private static final String FLAG_FYT_BTA_OFF = "can_fyt_bta.off";
+    private static final String FLAG_FYT_C3_OFF = "can_fyt_c3.off";
+    private static final String FLAG_FYT_ACC_OFF = "can_fyt_acc.off";
+    private static final String FLAG_FYT_REQ_OFF = "can_fyt_req.off";
+    private static final String FLAG_FYT_RADIO_OFF = "can_fyt_radio.off";
+    private static final String FLAG_FYT_CLOCK_ON = "can_fyt_clock.on";
+    private static final String FLAG_FYT_VOLUME_ON = "can_fyt_volume.on";
+    private static boolean sFytAll = true;
+    private static boolean sFytBta = true;
+    private static boolean sFytC3 = true;
+    private static boolean sFytAcc = true;
+    private static boolean sFytReq = true;
+    private static boolean sFytRadio = true;
+    private static boolean sFytClock = false;
+    private static boolean sFytVolume = false;
 
     private static boolean downloadFileExists(String name) {
         try {
@@ -164,26 +182,56 @@ public class CanMonitorLogger {
         sFlagTs = now;
         sFixOn = !downloadFileExists(FLAG_MEDIAFIX_OFF);
         sNoHijackOn = downloadFileExists(FLAG_NOHIJACK_ON);
+        sFytAll = !downloadFileExists(FLAG_FYT_OFF);
+        sFytBta = sFytAll && !downloadFileExists(FLAG_FYT_BTA_OFF);
+        sFytC3 = sFytAll && !downloadFileExists(FLAG_FYT_C3_OFF);
+        sFytAcc = sFytAll && !downloadFileExists(FLAG_FYT_ACC_OFF);
+        sFytReq = sFytAll && !downloadFileExists(FLAG_FYT_REQ_OFF);
+        sFytRadio = sFytAll && !downloadFileExists(FLAG_FYT_RADIO_OFF);
+        sFytClock = sFytAll && downloadFileExists(FLAG_FYT_CLOCK_ON);
+        sFytVolume = sFytAll && downloadFileExists(FLAG_FYT_VOLUME_ON);
     }
 
-    /**
-     * Metadata fixes P1 (keep fields on partial/empty update), P2 (snapshot + ignore stale NWD overwrite) and
-     * P4 (normalized dedup key). ON by default. Kill switch: create Download/can_mediafix.off (re-read every 2 s).
-     */
-    public static boolean mediaFixEnabled() {
+    /** FYT #1 (ON, kill: can_fyt_bta.off): BT Music source C0 0B 13 instead of C0 0B 30. Still no C3/CB there. */
+    public static boolean fytBtaEnabled() {
         refreshFlags();
-        return sFixOn;
+        return sFytBta;
     }
 
-    /**
-     * P3 (opt-in, OFF by default): do not let a background media update take over the i-MID source while the
-     * current source is radio/AUX/CD. Enable by creating Download/can_media_nohijack.on (re-read every 2 s).
-     * Default OFF because Spotify/YouTube have no app id in CanSourceManager: today the takeover is the only way
-     * they become the i-MID source after radio/AUX.
-     */
-    public static boolean noHijackEnabled() {
+    /** FYT #2 (ON, kill: can_fyt_c3.off): USB C3 06 [total lo][total hi][track lo][track hi][min][sec]. */
+    public static boolean fytC3Enabled() {
         refreshFlags();
-        return sNoHijackOn;
+        return sFytC3;
+    }
+
+    /** FYT #4 (ON, kill: can_fyt_acc.off): on every power on/off, 4x (81 01 [acc] + 90 02 30 00). */
+    public static boolean fytAccEnabled() {
+        refreshFlags();
+        return sFytAcc;
+    }
+
+    /** FYT #5 (ON, kill: can_fyt_req.off): when the box connects, 90 02 16 00 and 90 02 71 00 (data requests). */
+    public static boolean fytReqEnabled() {
+        refreshFlags();
+        return sFytReq;
+    }
+
+    /** FYT #6/#7 (ON, kill: can_fyt_radio.off): C2 band FM3 = 0 (NWD: 3) and preset folded into 1..6. */
+    public static boolean fytRadioEnabled() {
+        refreshFlags();
+        return sFytRadio;
+    }
+
+    /** FYT #10 (OFF, opt-in: can_fyt_clock.on): also send the FYT clock C8 04 00 [12h] hh mm after C6 50. */
+    public static boolean fytClockEnabled() {
+        refreshFlags();
+        return sFytClock;
+    }
+
+    /** FYT #3 (OFF, opt-in: can_fyt_volume.on): C4 01 [vol 0..36 | 0x80 when muted or 0]. */
+    public static boolean fytVolumeEnabled() {
+        refreshFlags();
+        return sFytVolume;
     }
 
     public static String hex(byte[] data) {

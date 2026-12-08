@@ -547,7 +547,10 @@ public class CanManager extends AbsCanManager<ICanManager4UiCallback> implements
                 clearId3Messages(true);
                 // Native i-MID "BT Audio" mode. While in it the RAISE box must receive no C3 and no CB 2/3/4/5.
                 if (isSpecial) {
-                    CanProtocalUtil.requestSourceSetting(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), (byte) 11, (byte) 48);
+                    // FYT (com.syu.ms, RAISE Civic 2014) uses C0 0B 13 for BT audio; NWD stock uses C0 0B 30.
+                    byte btaMode = CanMonitorLogger.fytBtaEnabled() ? (byte) 19 : (byte) 48;
+                    CanMonitorLogger.log("SRC", "src=21 BT Audio C0 0B " + String.format("%02X", btaMode & 255) + (btaMode == 19 ? " (FYT)" : ""));
+                    CanProtocalUtil.requestSourceSetting(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), (byte) 11, btaMode);
                 } else {
                     CanProtocalUtil.requestSourceSetting(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), (byte) 6);
                 }
@@ -722,6 +725,14 @@ public class CanManager extends AbsCanManager<ICanManager4UiCallback> implements
     public IVolumeManager.ICanVolumeChangeListener mVolumeChangeLister = new IVolumeManager.ICanVolumeChangeListener() { // from class: com.nwd.can.service.impl.carcase.honda.raise.CanManager.5
         @Override // com.nwd.can.service.abs.manager.IVolumeManager.ICanVolumeChangeListener
         public void onVolumeStatusChange(boolean z, int i) {
+            if (CanMonitorLogger.fytVolumeEnabled()) {
+                // FYT encoding (com.syu.ms k0/c0.D0): clamp 0..36, bit7 = mute (volume kept in the low bits).
+                int v = Math.max(0, Math.min(i, 36));
+                int b = (z || v == 0) ? (v | 0x80) : v;
+                CanMonitorLogger.log("TX_VOL", "FYT vol=" + i + " mute=" + z + " byte=" + String.format("%02X", b));
+                CanProtocalUtil.requestValumeInfo(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), (byte) b);
+                return;
+            }
             if (z) {
                 CanProtocalUtil.requestValumeInfo(CanManager.this.getUart4CanBox(), CanManager.this.getCanProtocal(), (byte) 0);
             } else {

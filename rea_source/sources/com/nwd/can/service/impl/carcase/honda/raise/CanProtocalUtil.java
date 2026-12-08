@@ -1366,8 +1366,15 @@ public class CanProtocalUtil extends AbsCanProtocalUtil {
         }
         byte[] generateNullProtocal = absCanProtocal.generateNullProtocal(6, (byte) -61);
         int protocalStartOffset = absCanProtocal.getProtocalStartOffset();
-        generateNullProtocal[protocalStartOffset] = (byte) (mediaInfo.getTotalNum() <= 99 ? mediaInfo.getTotalNum() : 99);
-        generateNullProtocal[protocalStartOffset + 1] = 1;
+        if (CanMonitorLogger.fytC3Enabled()) {
+            // FYT layout: total as 16-bit little endian (FYT never sends total < current track).
+            int total = Math.max(mediaInfo.getTotalNum(), mediaInfo.getCurNum());
+            generateNullProtocal[protocalStartOffset] = (byte) (total & 255);
+            generateNullProtocal[protocalStartOffset + 1] = (byte) ((total >> 8) & 255);
+        } else {
+            generateNullProtocal[protocalStartOffset] = (byte) (mediaInfo.getTotalNum() <= 99 ? mediaInfo.getTotalNum() : 99);
+            generateNullProtocal[protocalStartOffset + 1] = 1;
+        }
         generateNullProtocal[protocalStartOffset + 2] = (byte) (mediaInfo.getCurNum() & 255);
         generateNullProtocal[protocalStartOffset + 3] = (byte) ((mediaInfo.getCurNum() >> 8) & 255);
         generateNullProtocal[protocalStartOffset + 4] = (byte) mediaInfo.getCurMinute();
