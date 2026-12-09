@@ -483,6 +483,46 @@ public class CanMonitorLogger {
                 {"Nav 94: icone 3, 300 m", "94 00 00 00 00 00 00 00 00 00 01 2C 00 00 00 00 00 03 00 00"},
                 {"Nav 94: icone 7, 300 m", "94 00 00 00 00 00 00 00 00 00 01 2C 00 00 00 00 00 07 00 00"},
                 {"Nav 94: limpar", "94 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 09 00 00"},
+                // ===== FYT-equivalent Hiworld commands (what FYT's MCU sends to Hiworld box) =====
+                // Car type persistence - test which enables KX3 radar reading from Civic G9 CAN bus
+                {"FYT: CarType 24 1F 02 persist", "24 1F 02"},
+                {"FYT: CarType 24 1D 02 persist", "24 1D 02"},
+                {"FYT: CarType 24 1C 02 persist", "24 1C 02"},
+                {"FYT: CarType 24 19 02 persist", "24 19 02"},
+                // Radar/parking enable (MCU sends these to tell box to read KX3 from CAN)
+                {"FYT: Radar Enable 01 AA 62", "01 AA 62"},
+                {"FYT: Radar Enable 01 AA 61", "01 AA 61"},
+                {"FYT: Radar Enable 01 AA 5F", "01 AA 5F"},
+                // Volume in FYT/Accord style (E6 with 05 05 prefix)
+                {"FYT: Vol E6 05 05 15", "E6 00 00 05 05 0F 00 00 00 00 00"},
+                {"FYT: Vol E6 05 05 25", "E6 00 00 05 05 19 00 00 00 00 00"},
+                {"FYT: Vol E6 05 05 mute", "E6 20 00 05 05 00 00 00 00 00 00"},
+                // Radio in FYT style (short E1 8 bytes: mode + 7 ASCII)
+                {"FYT: Radio E1(8) FM 04 '01 98.1'", "E1 04 \"01 98.1\""},
+                {"FYT: Radio E1(8) FM 04 '01  98.'", "E1 04 \"01  98.\""},
+                {"FYT: Radio E1(8) FM 01 '01 98.1'", "E1 01 \"01 98.1\""},
+                {"FYT: USB E1(8) 0D '0010312'", "E1 0D \"0010312\""},
+                // Source change FYT style
+                {"FYT: Source Radio FM1", "E1 01"},
+                {"FYT: Source USB", "E1 0D"},
+                {"FYT: Source BT Music", "E1 85"},
+                {"FYT: Source BT Phone", "E1 0A"},
+                {"FYT: Source AUX", "E1 0C"},
+                {"FYT: Source OFF", "E1 00"},
+                // ID3 metadata FYT style (UTF-16BE for Civic 12-15 H)
+                {"FYT: Title UTF-16BE TEST", "E4 00 54 00 45 00 53 00 54 00 45"},
+                {"FYT: Artist UTF-16LE ABC", "E2 41 00 42 00 43 00"},
+                {"FYT: Album UTF-16BE ABC", "E3 00 41 00 42 00 43 00"},
+                // Navigation FYT style
+                {"FYT: Nav 94 icon 1 300m", "94 00 00 00 00 00 00 00 00 00 01 2C 00 00 00 00 00 01 00 00"},
+                {"FYT: Nav 94 icon 3 300m", "94 00 00 00 00 00 00 00 00 00 01 2C 00 00 00 00 00 03 00 00"},
+                {"FYT: Nav 94 icon 7 300m", "94 00 00 00 00 00 00 00 00 00 01 2C 00 00 00 00 00 07 00 00"},
+                {"FYT: Nav 94 clear", "94 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 09 00 00"},
+                // Time/date sync FYT style
+                {"FYT: Time CB 19:30:00", "CB 00 13 1E 00 02 00 1A 0C 08 00"},
+                // Request box data (FYT startup sequence)
+                {"FYT: Req 90 02 16 00", "90 02 16 00"},
+                {"FYT: Req 90 02 71 00", "90 02 71 00"},
         };
         private final android.os.Handler mUi = new android.os.Handler();
         private android.widget.EditText mInput;
