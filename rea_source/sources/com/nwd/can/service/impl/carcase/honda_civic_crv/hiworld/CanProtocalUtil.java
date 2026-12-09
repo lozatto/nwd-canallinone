@@ -66,8 +66,9 @@ public class CanProtocalUtil extends AbsCanProtocalUtil {
             responseCanVersionInfo(absCanProtocal, bArr, iCanProtocalCallback);
             return;
         }
-        if (dataType == 65) {
-            responseRadarState(absCanProtocal, bArr, iCanProtocalCallback);
+        if (dataType == 65 || dataType == -41) {
+            int radarOffset = (dataType == -41) ? absCanProtocal.getProtocalStartOffset() + 1 : absCanProtocal.getProtocalStartOffset();
+            responseRadarState(absCanProtocal, bArr, iCanProtocalCallback, radarOffset);
             return;
         }
         if (dataType == 17) {
@@ -347,16 +348,15 @@ public class CanProtocalUtil extends AbsCanProtocalUtil {
         iCanProtocalCallback.onGetDoorState(doorInfo);
     }
 
-    public static void responseRadarState(AbsCanProtocal absCanProtocal, byte[] bArr, ICanProtocalCallback iCanProtocalCallback) {
-        int protocalStartOffset = absCanProtocal.getProtocalStartOffset();
-        radarState.mBackLeftDangerousLevel = getRadarLevel(bArr[protocalStartOffset]);
-        radarState.mBackLeftCenterDangerousLevel = getRadarLevel(bArr[protocalStartOffset + 1]);
-        radarState.mBackRightCenterDangerousLevel = getRadarLevel(bArr[protocalStartOffset + 2]);
-        radarState.mBackRightDangerousLevel = getRadarLevel(bArr[protocalStartOffset + 3]);
-        int i = protocalStartOffset + 4;
+    public static void responseRadarState(AbsCanProtocal absCanProtocal, byte[] bArr, ICanProtocalCallback iCanProtocalCallback, int radarOffset) {
+        radarState.mBackLeftDangerousLevel = getRadarLevel(bArr[radarOffset]);
+        radarState.mBackLeftCenterDangerousLevel = getRadarLevel(bArr[radarOffset + 1]);
+        radarState.mBackRightCenterDangerousLevel = getRadarLevel(bArr[radarOffset + 2]);
+        radarState.mBackRightDangerousLevel = getRadarLevel(bArr[radarOffset + 3]);
+        int i = radarOffset + 4;
         radarState.mFrontLeftDangerousLevel = getRadarLevel(bArr[i]);
         radarState.mFrontLeftCenterDangerousLevel = getRadarLevel(bArr[i]);
-        int i2 = protocalStartOffset + 7;
+        int i2 = radarOffset + 7;
         radarState.mFrontRightCenterDangerousLevel = getRadarLevel(bArr[i2]);
         radarState.mFrontRightDangerousLevel = getRadarLevel(bArr[i2]);
         iCanProtocalCallback.onGetRadarState(radarState);
